@@ -1,15 +1,23 @@
-﻿# Copyright 2026 ElektroStudios
+﻿<#PSScriptInfo
+.VERSION 1.1
+#>
 
+# Copyright 2026 ElektroStudios
 # SPDX-License-Identifier: GPL-3.0-or-later
+
 #Requires -Version 5.1
+
 <#
 .SYNOPSIS
     Interactively builds selected OpenHashTab architectures and their MSI packages.
 .DESCRIPTION
-    Run this script from an interactive Windows console. The repository is the
-    directory containing this script, regardless of the current directory.
-    No Git checkout, pull, or source modification is performed. The official
-    build_all.ps1 is adapted in a temporary file for Windows PowerShell 5.1.
+    Run this script from an interactive Windows console. When placed in the
+    OpenHashTab repository root, it builds that checkout without changing its
+    revision. Otherwise, it clones the official master branch into an OpenHashTab
+    subdirectory beside this script, or reuses a previously cloned copy.
+    Use -UpdateSource to fast-forward an existing standalone clone explicitly.
+    The current working directory does not affect source selection.
+    The official build_all.ps1 is adapted in a temporary file for Windows PowerShell 5.1.
     Missing prerequisites may be installed, including user-level WiX extensions.
     WiX and its extensions are provisioned using a temporary NuGet.Config
     with the official NuGet.org feed; existing NuGet settings are not edited.
@@ -20,7 +28,8 @@
     CMake's minimum version and supported presets are read from the checkout.
     The Windows SDK is selected by its actual files, not a pinned SDK version.
     If required, a stable SDK component is resolved from the selected VS catalog.
-    Unsupported upstream formats fail before any dependency installation.
+    Unsupported upstream formats fail before compiler/toolchain provisioning.
+    Standalone mode may first need Git (and WinGet) to acquire the source.
 .PARAMETER VisualStudioPath
     Select a particular registered Visual Studio 2022 or newer instance.
 .PARAMETER AllowPrerelease
@@ -30,6 +39,10 @@
     Do not install or modify any Visual Studio instance.
 .PARAMETER NoInstall
     Do not install any missing prerequisites, including WiX extensions.
+.PARAMETER UpdateSource
+    In standalone mode, fetch the official master branch and fast-forward an
+    existing clean clone. Never switch branches, reset, or discard local changes.
+    Not applicable when the script is placed in the OpenHashTab repository root.
 .PARAMETER NoPause
     Do not pause after a successful build or an error. Option 0 always exits
     immediately. The architecture menu always requires an interactive console.
@@ -52,7 +65,8 @@ param(
     [switch] $AllowPrerelease,
     [switch] $NoVisualStudioChanges,
     [switch] $NoInstall,
-    [switch] $NoPause
+    [switch] $NoPause,
+    [switch] $UpdateSource
 )
 
 Set-StrictMode -Version Latest
@@ -92,6 +106,7 @@ function Select-BuildPlatforms {
         Write-Host 'Official x64 and ARM64 installers also require the x86 support DLL.'
         Write-Host 'Only the requested installer architectures will be packaged.'
         Write-Host 'Missing prerequisites may be installed unless -NoInstall is specified.'
+        Write-Host 'If no local source checkout is present, the official master branch will be cloned.'
         Write-Host 'Select an option [0-5]: ' -ForegroundColor Yellow -NoNewline
         while ($true) {
             $key = [Console]::ReadKey($true)
@@ -449,6 +464,70 @@ function Resolve-Tool([string] $Name, [string] $Package, [string] $PreferredDire
     if (-not $exe) { throw "Tool is unavailable after installation: $Name" }
     Add-ToolPath (Split-Path -LiteralPath $exe)
     return $exe
+}
+
+# Resolve source relative to the script, never to the caller's working directory.
+# Require all build entry points before accepting a local checkout.
+function Test-OpenHashTabSource([string] $Path) {
+    foreach ($relative in @('build_all.ps1','CMakeLists.txt','CMakePresets.json','Setup\Package.wxs','.github\workflows\ci.yml')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Path $relative) -PathType Leaf)) { return $false }
+    }
+    return $true
+}
+
+function Assert-OpenHashTabSource([string] $Path) {
+    if (-not (Test-OpenHashTabSource $Path)) {
+        throw "The directory is not a complete OpenHashTab source checkout: $Path"
+    }
+}
+
+# Validate a standalone clone before using or updating it. Do not follow a
+# different origin, switch branches, overwrite files, or delete directories.
+function Assert-StandaloneCheckout([string] $Git, [string] $Path) {
+    Assert-OpenHashTabSource $Path
+    $top = (Capture $Git @('-C',$Path,'rev-parse','--show-toplevel')).Trim()
+    if ([IO.Path]::GetFullPath($top) -ne [IO.Path]::GetFullPath($Path)) {
+        throw "The standalone source directory is not a Git repository root: $Path"
+    }
+    $origin = (Capture $Git @('-C',$Path,'remote','get-url','origin')).Trim()
+    if ($origin -notmatch '^https://github\.com/namazso/OpenHashTab(?:\.git)?/?$') {
+        throw "The standalone checkout does not use the official OpenHashTab HTTPS origin: $origin. Move it elsewhere or run the script inside the desired checkout."
+    }
+    $branch = (Capture $Git @('-C',$Path,'symbolic-ref','--short','HEAD')).Trim()
+    if ($branch -cne 'master') {
+        throw "The standalone checkout is on '$branch', not master. No branch was switched. Run the script inside the desired checkout to build another branch."
+    }
+}
+
+function Initialize-StandaloneSource([string] $Git, [string] $Path) {
+    Step 'Preparing OpenHashTab source'
+    $sourceUrl = 'https://github.com/namazso/OpenHashTab.git'
+    if (-not (Test-Path -LiteralPath $Path)) {
+        Write-Host "Cloning the official master branch into: $Path"
+        # Keep full history and tags for upstream Git-based version generation.
+        Run $Git @('clone','--branch','master','--recurse-submodules','--',$sourceUrl,$Path)
+        Assert-StandaloneCheckout $Git $Path
+    } else {
+        if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
+            throw "The standalone clone destination is not a directory: $Path"
+        }
+        Assert-StandaloneCheckout $Git $Path
+        if ($UpdateSource) {
+            $status = Capture $Git @('-C',$Path,'status','--porcelain','--untracked-files=normal')
+            if (-not [string]::IsNullOrWhiteSpace($status)) {
+                throw "Cannot update a standalone checkout with local changes: $Path. Commit or move them first; nothing was discarded."
+            }
+            Run $Git @('-C',$Path,'fetch','--tags','origin','master')
+            # Refuse local commits or divergent histories rather than resetting.
+            Run $Git @('-C',$Path,'merge-base','--is-ancestor','HEAD','FETCH_HEAD')
+            Run $Git @('-C',$Path,'merge','--ff-only','FETCH_HEAD')
+            Run $Git @('-C',$Path,'submodule','update','--init','--recursive')
+            Assert-StandaloneCheckout $Git $Path
+        } else {
+            Write-Host "Reusing the existing standalone checkout: $Path"
+            Write-Host 'Use -UpdateSource to fetch and fast-forward to the latest official master revision.'
+        }
+    }
 }
 
 # Preserve setup diagnostics without masking the original installer exit code.
@@ -882,21 +961,39 @@ try {
     Step 'Checking prerequisites'
     if ($PSVersionTable.PSVersion -lt [version]'5.1') { throw 'PowerShell 5.1 or later is required.' }
     if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Run this script in 64-bit PowerShell on x64 Windows.' }
-    $repo = [IO.Path]::GetFullPath($PSScriptRoot)
-    if ($repo -match '\s') { throw "The current upstream NASM rules require a repository path without whitespace: $repo" }
-    foreach ($relative in @('build_all.ps1','CMakeLists.txt','CMakePresets.json','Setup\Package.wxs')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $repo $relative) -PathType Leaf)) {
-            throw "Missing repository file: $relative. Place this script in the OpenHashTab repository root."
+    $scriptDirectory = [IO.Path]::GetFullPath($PSScriptRoot)
+    $standalone = -not (Test-OpenHashTabSource $scriptDirectory)
+    if ($standalone) {
+        # A partial in-tree checkout must not silently become a nested clone.
+        if ((Test-Path -LiteralPath (Join-Path $scriptDirectory 'build_all.ps1')) -or
+            (Test-Path -LiteralPath (Join-Path $scriptDirectory 'Setup\Package.wxs')) -or
+            (Test-Path -LiteralPath (Join-Path $scriptDirectory 'CMakePresets.json'))) {
+            Assert-OpenHashTabSource $scriptDirectory
         }
+        $repo = Join-Path $scriptDirectory 'OpenHashTab'
+    } else {
+        $repo = $scriptDirectory
+        if ($UpdateSource) { throw '-UpdateSource is available only in standalone mode; update your local checkout manually.' }
     }
+    if ($repo -match '\s') { throw "The current upstream NASM rules require a repository path without whitespace: $repo" }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+    if ($standalone) {
+        # Git must be available before reading requirements from a missing checkout.
+        if (Test-Path -LiteralPath $repo) { Assert-OpenHashTabSource $repo }
+        $git = Resolve-Tool 'git.exe' 'Git.Git' "$env:ProgramFiles\Git\cmd"
+        Run $git @('--version')
+        Initialize-StandaloneSource $git $repo
+    }
+    Assert-OpenHashTabSource $repo
     Read-RepositoryRequirements $repo
     Write-Host "Repository: $repo"
     Write-Host "Compilation targets: $($script:BuildPlatforms -join ', ')" -ForegroundColor Green
     Write-Host "Installer targets: $($script:InstallerPlatforms -join ', ')" -ForegroundColor Green
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-
-    $git = Resolve-Tool 'git.exe' 'Git.Git' "$env:ProgramFiles\Git\cmd"
-    Run $git @('--version')
+    if (-not $standalone) {
+        $git = Resolve-Tool 'git.exe' 'Git.Git' "$env:ProgramFiles\Git\cmd"
+        Run $git @('--version')
+    }
     $vs = Ensure-VisualStudio
     $vs = Ensure-ArchitectureDependencies $vs
     Write-Host "Visual Studio: $vs"

@@ -2,15 +2,19 @@
 
 ## Overview
 
-This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, interactive PowerShell script designed to automate the entire [OpenHashTab](https://github.com/namazso/OpenHashTab) build process, from preparing the build environment and installing missing dependencies to compiling the selected architectures and generating validated MSI installers.
+This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, interactive PowerShell script designed to automate the entire [OpenHashTab](https://github.com/namazso/OpenHashTab) build process, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the selected architectures and generating validated MSI installers.
+
+You can download and run the script on its own: it automatically clones the official OpenHashTab `master` branch if no local source checkout is available beside it. Alternatively, place it in an existing OpenHashTab repository root to build that particular checkout.
 
 It complements the existing `build_all.ps1` without modifying or replacing it.
 
 > [!IMPORTANT]
 > **Requirements & Supported Environments**
-> - **Supported OS:** Conventional **Windows Desktop** installations (**Windows 10 1809+ / Windows 11**).
+> - **Supported OS:** Conventional **Windows Desktop** installations (**Windows 10 1809+ / Windows 11**) on x64, with 64-bit Windows PowerShell 5.1.
 > - **Unsupported OS:** **Windows Server Core** and Windows versions earlier than Windows 10 1809 are **not supported**. Due to hard reliances on `IsWow64Process2` and MSIX/AppX, WinGet cannot officially run on Windows Server Core ([microsoft/winget-cli](https://github.com/microsoft/winget-cli#readme)).
-> - **Privileges:** Must be executed from an **elevated** Windows PowerShell console (Administrator).
+> - **Privileges:** Run from an **elevated** Windows PowerShell console (Administrator).
+> - **Source directory:** The full path to the OpenHashTab source directory must not contain whitespace because of the current upstream NASM build rules.
+> - **Network access:** Required for cloning or updating the source, installing missing dependencies, and fetching uncached build dependencies.
 
 ## Motivation
 
@@ -26,8 +30,8 @@ I have tried to make the script as portable, self-contained, and environment-ind
 
 > [!NOTE]
 > **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283#issuecomment-7561523402)), where it was abruptly closed by [@namazso](https://github.com/namazso) with a dismissive response:
-> - Assuming anyone wanting to build from source already has the entire C++ toolchain installed out of the box.
-> - Suggesting that otherwise people *"can just ask Claude"* instead of using a repeatable, deterministic build script.
+> - Assuming that every developer works in C/C++ and already has a Frankenstein toolchain (LLVM, NASM, Ninja, CMake, ATL, Windows SDK, WiX, etc.) installed and configured out of the box—just to build a Windows file properties tab.
+> - Suggesting that otherwise people *"can just ask Claude"*—completely missing the point of a repeatable, deterministic build script designed precisely to avoid ambiguous AI responses or the need for an AI assistant and/or agent subscription.
 > - Disingenuously citing a failed test run in a Windows Server Core container—an environment where WinGet is officially unsupported by Microsoft—as a cheap gotcha.
 >
 > Rather than accepting that bad-faith dismissal or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle—and without having to deal with that kind of attitude.
@@ -51,6 +55,17 @@ I have tried to make the script as portable, self-contained, and environment-ind
 
 ## Features
 
+### Automatic source acquisition
+
+The script supports two modes without requiring a separate configuration step:
+
+- **Standalone mode:** If the script is outside the OpenHashTab repository root, it automatically resolves Git and clones `https://github.com/namazso/OpenHashTab.git` at the `master` branch into an `OpenHashTab` subdirectory alongside the script. The clone retains the full Git history and tags, rather than using a shallow clone, to support upstream version generation. Submodules are initialized recursively if present.
+- **Existing checkout mode:** If the script is placed alongside the original `build_all.ps1` and other required OpenHashTab build files, it builds that checkout in place, preserving the selected revision and local changes.
+
+In standalone mode, subsequent runs reuse the existing official `master` checkout. Use `-UpdateSource` to fetch and fast-forward it explicitly. Updates are refused if there are local changes, local commits that would prevent a fast-forward, or a different branch or origin. An incomplete or unrelated destination is never automatically deleted or overwritten.
+
+The script always resolves the source location relative to its own directory, regardless of the console's current working directory.
+
 ### Interactive architecture selection
 
 The script provides an interactive console menu with the following options:
@@ -71,7 +86,7 @@ The script automatically accounts for the x86 shell extension required by the of
 The script detects, validates, reuses, and, when necessary, installs the following prerequisites:
 
 - **WinGet**, including automatic App Installer registration or provisioning through Microsoft's `Microsoft.WinGet.Client` PowerShell module.
-- **Git**.
+- **Git**, provisioned before cloning the source when running in standalone mode.
 - **Visual Studio Build Tools**, when no suitable Visual Studio installation is available.
 - **MSVC build tools and ATL libraries**, according to the selected target architectures.
 - **Windows SDK**, including validation of the required headers and architecture-specific libraries.
@@ -87,7 +102,7 @@ Compatible tools that are already installed are reused whenever possible, avoidi
 
 ### Dynamic dependency resolution
 
-Rather than duplicating dependency version constants, the script derives build requirements directly from the current local repository checkout:
+Rather than duplicating dependency version constants, the script derives build requirements directly from the current local repository checkout, whether supplied by the user or obtained automatically:
 
 - LLVM and WiX versions from `.github/workflows/ci.yml`.
 - WiX extension names from `build_all.ps1` and their versions from the CI workflow.
@@ -145,7 +160,8 @@ It also provides:
 - Process-scoped PATH changes rather than permanent PATH modifications.
 - Cleanup of temporary build scripts and configuration files.
 - Detection of unsupported upstream build-script changes.
-- No automatic repository cloning, pulling, branch switching, or modification of tracked source files.
+- Safe standalone cloning and optional fast-forward updates without forced branch switching, resets, or deletion of existing source directories.
+- No automatic source update or branch switching when building an existing in-tree checkout.
 
 ### Optional command-line parameters
 
@@ -154,20 +170,63 @@ The following parameters provide additional control over the automation:
 - `-VisualStudioPath`: selects a specific Visual Studio installation.
 - `-AllowPrerelease`: permits modifying a prerelease Visual Studio installation when necessary.
 - `-NoVisualStudioChanges`: prevents Visual Studio installation or modification.
-- `-NoInstall`: prevents automatic installation of missing dependencies.
+- `-NoInstall`: prevents automatic installation of missing prerequisites, including Git and WiX extensions. It does not prevent cloning the source if Git is already available.
 - `-NoPause`: disables the final interactive pause.
+- `-UpdateSource`: in standalone mode, fetches and fast-forwards an existing clean official `master` checkout before building. Not applicable in existing checkout mode.
 
 ## Usage
 
-1. Clone or download the [OpenHashTab](https://github.com/namazso/OpenHashTab) repository.
-2. Place `bootstrap_and_build_interactive.ps1` in the root of the OpenHashTab repository, alongside `build_all.ps1`.
-3. Run it from an elevated Windows PowerShell console:
+### Option 1 — Run the standalone script (recommended)
+
+1. Download [bootstrap_and_build_interactive.ps1](https://github.com/ElektroStudios/OpenHashTab-Build-Bootstrapper/raw/refs/heads/main/bootstrap_and_build_interactive.ps1), or download this bootstrapper repository as a ZIP and extract it.
+2. Save or extract it to a directory without whitespace in its full path, for example `C:\OpenHashTab-Build-Bootstrapper`.
+3. Open an elevated Windows PowerShell console in that directory and run:
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
 ```
 
-Select the desired architecture from the interactive menu. The script will take care of preparing the build environment, compiling the project, and generating the corresponding installers.
+Select the desired architecture from the interactive menu. The script will install Git and WinGet if needed, clone the official `master` branch, resolve the remaining dependencies, and generate the installers.
+
+No manual OpenHashTab clone, source archive download, or separate PowerShell 7 installation is required.
+
+The resulting directory structure will be similar to:
+
+```text
+OpenHashTab-Build-Bootstrapper/
+├── bootstrap_and_build_interactive.ps1
+└── OpenHashTab/
+    ├── .git/
+    ├── build_all.ps1
+    ├── CMakeLists.txt
+    └── build/
+        └── installer/
+            ├── OpenHashTab_User_x64.msi
+            └── OpenHashTab_Machine_x64.msi
+```
+
+The MSI filenames depend on the selected architectures. The script prints their absolute paths and SHA-256 checksums when the build succeeds.
+
+### Build a newer revision later
+
+By default, the script reuses the existing standalone clone without pulling new commits, allowing the same source revision to be rebuilt. To fetch and build the latest official `master` revision, run:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1" -UpdateSource
+```
+
+The update is fast-forward-only and requires a clean checkout. Existing changes, local branches, and divergent history are not discarded. If the `OpenHashTab` destination exists but is not a suitable checkout, move it elsewhere before retrying.
+
+### Option 2 — Build an existing OpenHashTab checkout
+
+1. Place `bootstrap_and_build_interactive.ps1` in the root of your existing [OpenHashTab](https://github.com/namazso/OpenHashTab) checkout, alongside `build_all.ps1`.
+2. Run it from an elevated Windows PowerShell console:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
+```
+
+Select the desired architecture. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The installers are generated in that checkout's `build\installer` directory.
 
 ## Testing & Known Limitations
 
@@ -178,10 +237,13 @@ I have tested the script during development in two different Windows environment
 
 These environments helped identify and address several edge cases involving dependency discovery, Visual Studio installation, console encoding, NuGet source configuration, and WiX extension management.
 
+The new standalone source acquisition and update paths still require end-to-end testing on Windows.
+
 **Known limitations:**
 
 - **Windows Server Core:** Not supported. This script relies on WinGet for automatic dependency provisioning, and Microsoft's own documentation explicitly states that WinGet cannot run on Windows Server Core (or Windows versions earlier than Windows 10 1809) due to hard reliances on `IsWow64Process2` and MSIX ([microsoft/winget-cli#readme](https://github.com/microsoft/winget-cli#readme)). Server Core support is tracked upstream as an open feature request ([microsoft/winget-cli#6027](https://github.com/microsoft/winget-cli/issues/6027)).
 - **Stripped-down ("Lite") Windows installations:** Environments missing the x86 version of Windows PowerShell 5.1 may fail during Visual Studio Installer execution, even on x64 systems. Automatically repairing missing or damaged operating system components is outside the scope of this script.
+- **Upstream changes:** The dynamic requirement parser and PowerShell 5.1 adapter depend on the supported structure of upstream build files. Incompatible changes require a bootstrapper update rather than being silently accepted.
 
 Further testing on different Windows installations and hardware configurations is welcome.
 

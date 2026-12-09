@@ -6,7 +6,7 @@ This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, in
 
 You can download and run the script on its own: it automatically clones the official OpenHashTab `master` branch if no local source checkout is available beside it. Alternatively, place it in an existing OpenHashTab repository root to build that particular checkout.
 
-It complements the existing, official `build_all.ps1`.
+It complements the official [`build_all.ps1`](https://github.com/namazso/OpenHashTab/blob/master/build_all.ps1).
 
 > [!IMPORTANT]
 > **Requirements & Supported Environments**
@@ -22,7 +22,7 @@ I simply wanted to build OpenHashTab from the latest commits without having to w
 
 Rather than manually setting up the build environment, resolving dependencies, and running the individual build commands every time, I ended up developing this script to automate the entire process.
 
-My goal was a fully automated, hassle-free, **click-and-forget experience**: select the desired architectures, let the script handle everything else, and come back to the generated installers without having to manually install dependencies or intervene throughout the process.
+My goal was a fully automated, hassle-free, **click-and-forget experience**: select the desired architectures, let the script handle everything else, and come back to the generated MSI installers without having to manually install dependencies or intervene throughout the process.
 
 I have tried to make the script as portable, self-contained, and environment-independent as reasonably possible, so that other users and developers can benefit from it rather than having it tailored exclusively to my own development environment.
 
@@ -75,9 +75,9 @@ The script provides an interactive console menu with the following options:
 - All architectures
 - Exit
 
-Only the dependencies and installer targets required by the selected architectures are processed.
+Only the dependencies and MSI installers targets required by the selected architectures are processed.
 
-The script automatically accounts for the x86 shell extension required by the official x64 and ARM64 installers, preserving the original packaging behavior.
+The script automatically accounts for the x86 shell extension required by the official x64 and ARM64 MSI installers, preserving the original packaging behavior.
 
 ### Automatic dependency detection and installation
 
@@ -180,7 +180,7 @@ The following parameters provide additional control over the automation:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
 ```
 
-Select the desired architecture from the interactive menu. The script will install Git and WinGet if needed, clone the official `master` branch, resolve the remaining dependencies, and generate the installers.
+Select the desired architecture from the interactive menu. The script will install Git and WinGet if needed, clone the official `master` branch, resolve the remaining dependencies, and generate the MSI installers.
 
 No manual OpenHashTab clone, source archive download, or separate PowerShell 7 installation is required.
 
@@ -220,7 +220,7 @@ The update is fast-forward-only and requires a clean checkout. Existing changes,
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
 ```
 
-Select the desired architecture. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The installers are generated in that checkout's `build\installer` directory.
+Select the desired architecture. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The MSI installers are generated in that checkout's `build\installer` directory.
 
 ## Testing & Known Limitations
 

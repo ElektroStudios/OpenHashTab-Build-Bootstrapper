@@ -3,7 +3,7 @@
 #>
 
 # Copyright 2026 ElektroStudios
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MIT
 
 #Requires -Version 5.1
 

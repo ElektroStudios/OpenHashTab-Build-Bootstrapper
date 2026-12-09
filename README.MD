@@ -34,7 +34,7 @@ I have tried to make the script as portable, self-contained, and environment-ind
 > - Suggesting that otherwise people *"can just ask Claude"*—completely missing the point of a repeatable, deterministic build script designed precisely to avoid ambiguous *"ask AI"* instructions or the need for AI assistance and/or an AI agent subscription.
 > - Disingenuously citing a failed test run in a Windows Server Core container—an environment where WinGet is officially unsupported by Microsoft—as a cheap gotcha.
 >
-> Rather than accepting that bad-faith dismissal or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle—and without having to deal with that kind of attitude.
+> Rather than accepting that bad-faith dismissal or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle—and without having to deal with that kind of attitude. There is a world of difference between declining a PR and talking down to someone who volunteered their time.
 
 ## Screenshots
 
@@ -247,8 +247,7 @@ Further testing on different Windows installations and hardware configurations i
 
 ## Disclaimer
 
-This is an independent community tool created to provide an optional, convenient way to build OpenHashTab locally. It is not officially affiliated with or maintained by the OpenHashTab project—nor does it share its maintainer's attitude. There is a world of difference between declining a PR and talking down to someone who volunteered their time.
-
+This is an independent community tool created to provide an optional, convenient way to build OpenHashTab locally. It is not officially affiliated with or maintained by the OpenHashTab project—nor does it share its maintainer's attitude.
 ## License
 
 This project is licensed under the **MIT License** (`MIT`). See the [LICENSE](LICENSE) file for details.

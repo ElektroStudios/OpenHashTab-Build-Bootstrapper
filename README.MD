@@ -180,7 +180,7 @@ The following parameters provide additional control over the automation:
 
 1. Download [bootstrap_and_build_interactive.ps1](https://github.com/ElektroStudios/OpenHashTab-Build-Bootstrapper/raw/refs/heads/main/bootstrap_and_build_interactive.ps1), or download this bootstrapper repository as a ZIP and extract it.
 2. Save or extract it to a directory without whitespace in its full path, for example `C:\OpenHashTab-Build-Bootstrapper`.
-3. Open an elevated Windows PowerShell console in that directory and run:
+3. Double-click `bootstrap_and_build_interactive.ps1` to run it (if your system is configured to execute `.ps1` files directly), or open an elevated Windows PowerShell console in that directory and run:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
@@ -236,8 +236,6 @@ I have tested the script during development in two different Windows environment
 - **A clean Windows virtual machine** initially lacking Visual Studio, WinGet, Git, and the other required build tools. This was used to test automatic dependency provisioning from scratch.
 
 These environments helped identify and address several edge cases involving dependency discovery, Visual Studio installation, console encoding, NuGet source configuration, and WiX extension management.
-
-The new standalone source acquisition and update paths still require end-to-end testing on Windows.
 
 **Known limitations:**
 

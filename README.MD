@@ -8,14 +8,6 @@ You can download and run the script on its own: it automatically clones the offi
 
 It complements the official [`build_all.ps1`](https://github.com/namazso/OpenHashTab/blob/master/build_all.ps1).
 
-> [!IMPORTANT]
-> **Requirements & Supported Environments**
-> - **Supported OS:** Conventional **Windows Desktop** installations (**Windows 10 1809+ / Windows 11**) on x64, with 64-bit Windows PowerShell.
-> - **Unsupported OS:** **Windows Server Core** and Windows versions earlier than Windows 10 1809 are **not supported**. Due to hard reliances on `IsWow64Process2` and MSIX/AppX, WinGet cannot officially run on Windows Server Core ([microsoft/winget-cli](https://github.com/microsoft/winget-cli#readme)).
-> - **Privileges:** Run from an **elevated** Windows PowerShell console (Administrator).
-> - **Source directory:** The full path to the OpenHashTab source directory must not contain whitespace because of the current upstream NASM build rules.
-> - **Network access:** Required for cloning or updating the source, installing missing dependencies, and fetching uncached build dependencies.
-
 ## Motivation
 
 I simply wanted to build OpenHashTab from the latest commits without having to wait for another official release, as it had been over a year since the previous one at the time of publication.
@@ -167,6 +159,16 @@ The following parameters provide additional control over the automation:
 - `-NoInstall`: prevents automatic installation of missing prerequisites, including Git and WiX extensions. It does not prevent cloning the source if Git is already available.
 - `-NoPause`: disables the final interactive pause.
 - `-UpdateSource`: in standalone mode, fetches and fast-forwards an existing clean official `master` checkout before building. Not applicable in existing checkout mode.
+
+## Requirements
+
+- **Supported OS:** Conventional **Windows Desktop** installations (**Windows 10 1809+ / Windows 11**) on x64, with 64-bit Windows PowerShell 5.1.
+- **Privileges:** Run from an **elevated** Windows PowerShell console (Administrator).
+- **Source directory:** The full path to the OpenHashTab source directory must not contain whitespace because of the current upstream NASM build rules.
+- **Network access:** Required for cloning or updating the source, installing missing dependencies, and fetching uncached build dependencies.
+
+> [!IMPORTANT]
+> **Windows Server Core** and Windows versions earlier than Windows 10 1809 are **not supported**. Due to hard reliances on `IsWow64Process2` and MSIX/AppX, WinGet cannot officially run on Windows Server Core ([microsoft/winget-cli](https://github.com/microsoft/winget-cli#readme)).
 
 ## Usage
 

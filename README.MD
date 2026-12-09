@@ -31,7 +31,7 @@ I have tried to make the script as portable, self-contained, and environment-ind
 > [!NOTE]
 > **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283#issuecomment-7561523402)), where it was abruptly closed by [@namazso](https://github.com/namazso) with a dismissive response:
 > - Assuming that every developer works in C/C++ and already has a Frankenstein toolchain (LLVM, NASM, Ninja, CMake, ATL, Windows SDK, WiX, etc.) installed and configured out of the box—just to build a Windows file properties tab.
-> - Suggesting that otherwise people *"can just ask Claude"*—completely missing the point of a repeatable, deterministic build script designed precisely to avoid ambiguous AI responses or the need for an AI assistant and/or agent subscription.
+> - Suggesting that otherwise people *"can just ask Claude"*—completely missing the point of a repeatable, deterministic build script designed precisely to avoid ambiguous *"ask AI"* instructions or the need for AI assistance and/or an AI agent subscription.
 > - Disingenuously citing a failed test run in a Windows Server Core container—an environment where WinGet is officially unsupported by Microsoft—as a cheap gotcha.
 >
 > Rather than accepting that bad-faith dismissal or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle—and without having to deal with that kind of attitude.

@@ -35,18 +35,18 @@ I have tried to make the script as portable, self-contained, and environment-ind
 ## Screenshots
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/c3bdb574-ed6e-48a7-b7c9-3d78afa05af4" width="48%" alt="1" />
-  <img src="https://github.com/user-attachments/assets/d1283fd6-d150-4e02-bf58-e2ac421e1780" width="48%" alt="2" />
+  <img src="screenshots\01.png" width="48%" alt="01" />
+  <img src="screenshots\01.png" width="48%" alt="02" />
 </p>
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/28478ac1-c353-4db8-98c8-84e7693adf41" width="48%" alt="3" />
-  <img src="https://github.com/user-attachments/assets/5882f20b-4d63-43de-b276-7e9d8ccbe56b" width="48%" alt="4" />
+  <img src="screenshots\03.png" width="48%" alt="03" />
+  <img src="screenshots\04.png" width="48%" alt="04" />
 </p>
 
 <p align="center">
-  <img src="https://github.com/user-attachments/assets/aaeea20d-e3e1-44ec-8d62-6eecc23f2e13" width="48%" alt="5" />
-  <img src="https://github.com/user-attachments/assets/ca7053fa-580c-450c-8fce-b84d382a30db" width="48%" alt="6" />
+  <img src="screenshots\05.png" width="48%" alt="05" />
+  <img src="screenshots\06.png" width="48%" alt="06" />
 </p>
 
 ## Features

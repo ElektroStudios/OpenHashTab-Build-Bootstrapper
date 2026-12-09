@@ -25,7 +25,15 @@ This will be useful not only for my immediate needs but also whenever I want to 
 I have tried to make the script as portable, self-contained, and environment-independent as reasonably possible, so that other users and developers can benefit from it rather than having it tailored exclusively to my own development environment.
 
 > [!NOTE]
-> **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283#issuecomment-7561523402)). It was abruptly closed by [@namazso](https://github.com/namazso) with a dismissive response—suggesting users *"can just ask Claude"* and disingenuously citing a failed test run in a Windows Server Core container (an environment where WinGet is officially unsupported by Microsoft) as a cheap gotcha. Rather than accepting that bad-faith attitude or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle.
+> **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283#issuecomment-7561523402)). It was abruptly closed by [@namazso](https://github.com/namazso) with a dismissive response—suggesting users *"can just ask Claude"* and disingenuously citing a failed test run in a Windows Server Core container (an environment where WinGet is officially unsupported by Microsoft) as a cheap gotcha. Rather than accepting that bad-faith attitude or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle, and without having to deal with that attitude.
+
+> [!NOTE]
+> **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283#issuecomment-7561523402)), where it was abruptly closed by [@namazso](https://github.com/namazso) with a dismissive response:
+> - Assuming anyone wanting to build from source already has the entire C++ toolchain installed out of the box.
+> - Suggesting that otherwise people *"can just ask Claude"* instead of using a repeatable, deterministic build script.
+> - Disingenuously citing a failed test run in a Windows Server Core container—an environment where WinGet is officially unsupported by Microsoft—as a cheap gotcha.
+>
+> Rather than accepting that bad-faith dismissal or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle—and without having to deal with that kind of attitude.
 
 ## Screenshots
 

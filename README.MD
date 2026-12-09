@@ -14,7 +14,7 @@ It complements the existing `build_all.ps1` without modifying or replacing it.
 
 ## Motivation
 
-I simply wanted to build OpenHashTab with the latest commits without having to wait for another official release, as it has been over a year since the previous one.
+I simply wanted to build OpenHashTab from the latest commits without having to wait for another official release, as it had been over a year since the previous one at the time of publication.
 
 Rather than manually setting up the build environment, resolving dependencies, and running the individual build commands every time, I ended up developing this script to automate the entire process.
 

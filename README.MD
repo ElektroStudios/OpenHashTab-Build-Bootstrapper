@@ -6,11 +6,11 @@ This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, in
 
 You can download and run the script on its own: it automatically clones the official OpenHashTab `master` branch if no local source checkout is available beside it. Alternatively, place it in an existing OpenHashTab repository root to build that particular checkout.
 
-It complements the existing `build_all.ps1` without modifying or replacing it.
+It complements the existing, official `build_all.ps1`.
 
 > [!IMPORTANT]
 > **Requirements & Supported Environments**
-> - **Supported OS:** Conventional **Windows Desktop** installations (**Windows 10 1809+ / Windows 11**) on x64, with 64-bit Windows PowerShell 5.1.
+> - **Supported OS:** Conventional **Windows Desktop** installations (**Windows 10 1809+ / Windows 11**) on x64, with 64-bit Windows PowerShell.
 > - **Unsupported OS:** **Windows Server Core** and Windows versions earlier than Windows 10 1809 are **not supported**. Due to hard reliances on `IsWow64Process2` and MSIX/AppX, WinGet cannot officially run on Windows Server Core ([microsoft/winget-cli](https://github.com/microsoft/winget-cli#readme)).
 > - **Privileges:** Run from an **elevated** Windows PowerShell console (Administrator).
 > - **Source directory:** The full path to the OpenHashTab source directory must not contain whitespace because of the current upstream NASM build rules.
@@ -23,8 +23,6 @@ I simply wanted to build OpenHashTab from the latest commits without having to w
 Rather than manually setting up the build environment, resolving dependencies, and running the individual build commands every time, I ended up developing this script to automate the entire process.
 
 My goal was a fully automated, hassle-free, **click-and-forget experience**: select the desired architectures, let the script handle everything else, and come back to the generated installers without having to manually install dependencies or intervene throughout the process.
-
-This will be useful not only for my immediate needs but also whenever I want to build a newer revision of OpenHashTab in the future.
 
 I have tried to make the script as portable, self-contained, and environment-independent as reasonably possible, so that other users and developers can benefit from it rather than having it tailored exclusively to my own development environment.
 
@@ -124,15 +122,11 @@ It prioritizes suitable existing installations, prefers stable instances where a
 
 Prerelease installations are not modified without explicit authorization.
 
-### Windows PowerShell 5.1 compatibility
+### Windows PowerShell compatibility
 
 The script runs using **Windows PowerShell 5.1**, which is built into supported Windows installations.
 
-Unlike `build_all.ps1`, it does not require PowerShell 7.4 or later to be installed separately, eliminating an additional prerequisite for users who simply want to build OpenHashTab.
-
-This is achieved by creating a temporary, PowerShell 5.1-compatible adaptation of the original build script, including explicit native command exit-code handling.
-
-The original `build_all.ps1` remains untouched.
+Unlike the official `build_all.ps1`, it does not require PowerShell 7.4 or later to be installed separately, eliminating an additional prerequisite for users who simply want to build OpenHashTab.
 
 ### Automated compilation and packaging
 
@@ -248,6 +242,7 @@ Further testing on different Windows installations and hardware configurations i
 ## Disclaimer
 
 This is an independent community tool created to provide an optional, convenient way to build OpenHashTab locally. It is not officially affiliated with or maintained by the OpenHashTab project—nor does it share its maintainer's attitude.
+
 ## License
 
 This project is licensed under the **MIT License** (`MIT`). See the [LICENSE](LICENSE) file for details.

@@ -172,7 +172,7 @@ These environments helped identify and address several edge cases involving depe
 
 **Known limitations:**
 
-- **Windows Server Core:** Not supported due to WinGet's upstream limitations on Server Core.
+- **Windows Server Core:** Not supported. This script relies on WinGet for automatic dependency provisioning, and Microsoft's own documentation explicitly states that WinGet cannot run on Windows Server Core (or Windows versions earlier than Windows 10 1809) due to hard reliances on `IsWow64Process2` and MSIX ([microsoft/winget-cli#readme](https://github.com/microsoft/winget-cli#readme)). Server Core support is tracked upstream as an open feature request ([microsoft/winget-cli#6027](https://github.com/microsoft/winget-cli/issues/6027)).
 - **Stripped-down ("Lite") Windows installations:** Environments missing the x86 version of Windows PowerShell 5.1 may fail during Visual Studio Installer execution, even on x64 systems. Automatically repairing missing or damaged operating system components is outside the scope of this script.
 
 Further testing on different Windows installations and hardware configurations is welcome.

@@ -1,8 +1,5 @@
 ﻿# OpenHashTab Interactive Build Bootstrapper
 
-> [!NOTE]
-> **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283#issuecomment-7561523402)). It was abruptly closed by [@namazso](https://github.com/namazso) with a dismissive response—suggesting users *"can just ask Claude"* and disingenuously citing a failed test run in a Windows Server Core container (an environment where WinGet is officially unsupported by Microsoft) as a cheap gotcha. Rather than accepting that bad-faith attitude or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle.
-
 ## Overview
 
 This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, interactive PowerShell script designed to automate the entire [OpenHashTab](https://github.com/namazso/OpenHashTab) build process, from preparing the build environment and installing missing dependencies to compiling the selected architectures and generating validated MSI installers.
@@ -26,6 +23,9 @@ My goal was a fully automated, hassle-free, **click-and-forget experience**: sel
 This will be useful not only for my immediate needs but also whenever I want to build a newer revision of OpenHashTab in the future.
 
 I have tried to make the script as portable, self-contained, and environment-independent as reasonably possible, so that other users and developers can benefit from it rather than having it tailored exclusively to my own development environment.
+
+> [!NOTE]
+> **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283#issuecomment-7561523402)). It was abruptly closed by [@namazso](https://github.com/namazso) with a dismissive response—suggesting users *"can just ask Claude"* and disingenuously citing a failed test run in a Windows Server Core container (an environment where WinGet is officially unsupported by Microsoft) as a cheap gotcha. Rather than accepting that bad-faith attitude or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle.
 
 ## Screenshots
 

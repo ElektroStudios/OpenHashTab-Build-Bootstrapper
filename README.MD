@@ -247,4 +247,4 @@ Further testing on different Windows installations and hardware configurations i
 
 ## Disclaimer
 
-This is an independent community tool created to provide an optional, convenient way to build OpenHashTab locally. It is not officially affiliated with or maintained by the OpenHashTab project.
+This is an independent community tool created to provide an optional, convenient way to build OpenHashTab locally. It is not officially affiliated with or maintained by the OpenHashTab project—nor does it share its maintainer's attitude.

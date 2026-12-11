@@ -26,7 +26,7 @@ I have tried to make the script as portable, self-contained, and environment-ind
 >
 > Rather than accepting that bad-faith dismissal or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle—and without having to deal with that kind of attitude. There is a world of difference between declining a PR and talking down to someone who volunteered their time.
 
-See also my [SMPlayer-Build-Bootstrapper](https://github.com/ElektroStudios/SMPlayer-Build-Bootstrapper) project for a similar approach to Windows build automation.
+See also my other [Build Bootstrapper projects](https://github.com/ElektroStudios?tab=repositories&q=Bootstrapper) for a similar approach to Windows build automation.
 
 ## Screenshots
 

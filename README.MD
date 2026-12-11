@@ -151,7 +151,7 @@ It also provides:
 
 ### Optional command-line parameters
 
-| Parameter&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp; | Description |
+| Parameter&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp;&emsp; | Description |
 | --- | --- |
 | `-VisualStudioPath <path>` | Select a specific registered Visual Studio 2022 or newer installation. |
 | `-AllowPrerelease` | Permit modifying a prerelease Visual Studio installation when necessary. A complete prerelease installation can be reused without modification. |

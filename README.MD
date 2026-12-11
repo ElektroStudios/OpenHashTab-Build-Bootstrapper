@@ -58,37 +58,35 @@ In standalone mode, subsequent runs reuse the existing official `master` checkou
 
 The script always resolves the source location relative to its own directory, regardless of the console's current working directory.
 
-### Interactive architecture selection
+### Interactive build configuration
 
-The script provides an interactive console menu with the following options:
+| Target | Output |
+| --- | --- |
+| x64 | x64 per-user and per-machine MSI installers. |
+| x86 | x86 per-user and per-machine MSI installers. |
+| ARM64 | ARM64 per-user and per-machine MSI installers. |
+| x64 + x86 | x64 and x86 per-user and per-machine MSI installers. |
+| All architectures | x64, x86 and ARM64 per-user and per-machine MSI installers. |
 
-- x64
-- x86
-- ARM64
-- x64 + x86
-- All architectures
-- Exit
-
-Only the dependencies and MSI installers targets required by the selected architectures are processed.
-
-The script automatically accounts for the x86 shell extension required by the official x64 and ARM64 MSI installers, preserving the original packaging behavior.
+- Requires explicit architecture selection in an interactive console. Pressing Enter without a choice does not start a build. Select `0` to exit immediately.
+- Processes only the dependencies and installer targets required by the selected architectures, including the x86 shell extension required by the official x64 and ARM64 MSI installers. The additional x86 compilation does not produce x86 installers unless they are requested.
 
 ### Automatic dependency detection and installation
 
-The script detects, validates, reuses, and, when necessary, installs the following prerequisites:
-
-- **WinGet**, including automatic App Installer registration or provisioning through Microsoft's `Microsoft.WinGet.Client` PowerShell module.
-- **Git**, provisioned before cloning the source when running in standalone mode.
-- **Visual Studio Build Tools**, when no suitable Visual Studio installation is available.
-- **MSVC build tools and ATL libraries**, according to the selected target architectures.
-- **Windows SDK**, including validation of the required headers and architecture-specific libraries.
-- **LLVM**, including `clang-cl`, `lld-link`, and `llvm-rc`.
-- **NASM**.
-- **CMake**.
-- **Ninja**.
-- **.NET SDK**, when required to provision WiX.
-- **WiX Toolset**.
-- **Required WiX extensions**, including detection of missing, incompatible, or damaged extensions.
+| Dependency | Resolution |
+| --- | --- |
+| Git | Reuses a working installation or installs `Git.Git` through WinGet. |
+| WinGet | Used when missing WinGet-managed prerequisites must be installed. Attempts App Installer registration, then bootstraps the client through Microsoft's `Microsoft.WinGet.Client` PowerShell module. |
+| Visual Studio Build Tools | Reuses a suitable Visual Studio 2022 or newer installation or installs the required build tools. |
+| MSVC and ATL | Detects and provisions the components required by the selected architectures. |
+| Windows SDK | Selects a compatible SDK by validating its actual headers and architecture-specific libraries. Resolves missing SDK components from the selected Visual Studio catalog when necessary. |
+| LLVM | Resolves the exact version from the upstream CI workflow and validates `clang-cl` and `lld-link` versions and the presence of `llvm-rc`. |
+| NASM | Reuses a working installation or installs `NASM.NASM` through WinGet. |
+| CMake | Reads the minimum required version from `CMakeLists.txt` and reuses a compatible installation, including those bundled with Visual Studio, or installs `Kitware.CMake` through WinGet. |
+| Ninja | Reuses a working executable, including those bundled with Visual Studio, or installs `Ninja-build.Ninja` through WinGet. |
+| .NET SDK | Reuses a suitable SDK or provisions one when necessary to install the required WiX version. |
+| WiX Toolset | Resolves the exact upstream version and reuses a compatible installation or provisions a private versioned copy under `%LOCALAPPDATA%\OpenHashTab\build-tools`. |
+| WiX extensions | Resolves required extension names and versions from upstream build files and provisions missing, incompatible or damaged extensions. |
 
 Compatible tools that are already installed are reused whenever possible, avoiding unnecessary downloads, installations, and modifications to the existing development environment.
 
@@ -122,7 +120,7 @@ The script runs using **Windows PowerShell 5.1**, which is built into supported 
 
 Unlike the official `build_all.ps1`, it does not require PowerShell 7.4 or later to be installed separately, eliminating an additional prerequisite for users who simply want to build OpenHashTab.
 
-### Automated compilation and packaging
+### Automated compilation and application deployment
 
 Once the build environment is ready, the script automatically:
 
@@ -153,14 +151,16 @@ It also provides:
 
 ### Optional command-line parameters
 
-The following parameters provide additional control over the automation:
+| Parameter&emsp;&emsp;&emsp;&emsp;&emsp;&emsp; | Description |
+| --- | --- |
+| `-VisualStudioPath <path>` | Select a specific registered Visual Studio 2022 or newer installation. |
+| `-AllowPrerelease` | Permit modifying a prerelease Visual Studio installation when necessary. A complete prerelease installation can be reused without modification. |
+| `-NoVisualStudioChanges` | Prevent Visual Studio installation or modification. |
+| `-UpdateSource` | Fetch and fast-forward an existing clean official `master` checkout in standalone mode. Not applicable in existing checkout mode. |
+| `-NoInstall` | Disable automatic installation of missing prerequisites, including Git and WiX extensions. Source cloning and updating can still occur if Git is available; not an offline guarantee. |
+| `-NoPause` | Skip the final pause. |
 
-- `-VisualStudioPath`: selects a specific Visual Studio installation.
-- `-AllowPrerelease`: permits modifying a prerelease Visual Studio installation when necessary.
-- `-NoVisualStudioChanges`: prevents Visual Studio installation or modification.
-- `-NoInstall`: prevents automatic installation of missing prerequisites, including Git and WiX extensions. It does not prevent cloning the source if Git is already available.
-- `-NoPause`: disables the final interactive pause.
-- `-UpdateSource`: in standalone mode, fetches and fast-forwards an existing clean official `master` checkout before building. Not applicable in existing checkout mode.
+Architecture selection always requires an interactive console.
 
 ## Requirements
 
@@ -225,6 +225,26 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_i
 ```
 
 Select the desired architecture. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The MSI installers are generated in that checkout's `build\installer` directory.
+
+### Build with an existing toolchain
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -NoInstall
+```
+
+### Build without modifying Visual Studio
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -NoVisualStudioChanges
+```
+
+### Use a specific Visual Studio installation
+
+```powershell
+.\bootstrap_and_build_interactive.ps1 -VisualStudioPath 'C:\Program Files\Microsoft Visual Studio\18\Professional'
+```
+
+Replace the example path with the root directory of your registered Visual Studio installation. Each of these commands still requires interactive architecture selection and must be run from an elevated Windows PowerShell console.
 
 ## Testing & Known Limitations
 

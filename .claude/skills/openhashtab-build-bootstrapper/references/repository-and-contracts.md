@@ -1,0 +1,22 @@
+# Repository and contracts
+
+## Scope and actual baseline
+
+The repository owns `bootstrap_and_build_interactive.ps1`, not the upstream OpenHashTab application. It automates source acquisition, prerequisite provisioning, native compilation and official MSI packaging. The supplied script identifies itself as version 1.1; inspect current metadata instead of hardcoding this into future changes. Supported host: conventional x64 Windows Desktop (Windows 10 1809+ or Windows 11), elevated 64-bit Windows PowerShell 5.1. PowerShell 7 is not a prerequisite. Target ARM64 is cross-built on the x64 host; it is not an ARM64 host support claim. Server Core and stripped-down systems are outside the documented scope.
+
+Upstream: `https://github.com/namazso/OpenHashTab.git`, branch `master` in standalone mode. The authoritative local build inputs are `build_all.ps1`, `CMakeLists.txt`, `CMakePresets.json`, `Setup/Package.wxs` and `.github/workflows/ci.yml`. Read the chosen revision, not a random latest remote file. The bootstrapper must not modify these source files to accommodate itself.
+
+## Public behavior
+
+- Source resolution is relative to `$PSScriptRoot`, not the caller's current location. In-tree mode builds the checkout containing the script; standalone uses a child `OpenHashTab` directory. Preserve both, with no silent fallback from a partial recognized checkout.
+- The full source path cannot contain whitespace under current NASM rules. Report this before provisioning.
+- Menu: `1` x64, `2` x86, `3` ARM64, `4` x64+x86, `5` all, `0` exit. No implicit default, redirected input unsupported. Compilation order x86, x64, ARM64; include x86 when x64 or ARM64 is requested. MSI targets are the actual menu selection, not the enlarged compilation set.
+- Outputs: upstream `build/installer/OpenHashTab_User_<arch>.msi` and `OpenHashTab_Machine_<arch>.msi`, checked for each requested architecture, with paths, sizes and SHA-256 printed. Existing upstream build directories may be reused; do not claim timestamped output, independent output roots or immutable previous builds. Preserve upstream validation/signing.
+- `-VisualStudioPath`: explicit registered instance selection; explicit path may authorize prerelease modifications. `-AllowPrerelease`: allow modifying a prerelease instance if needed. A complete prerelease can already be reused without modification.
+- `-NoVisualStudioChanges`: prohibit VS installation/modification; other dependency provisioning may still occur. `-NoInstall`: prohibit prerequisite provisioning (Git, WinGet, VS, SDK components, tools, WiX extensions, future optional tools), not source clone/update using an available Git, nor inherently all build-system dependency fetches. Do not advertise offline mode.
+- `-UpdateSource`: standalone only, clean official master, fast-forward only. In-tree use rejects this parameter. `-NoPause`: suppress final pause, not the initial architecture menu; option 0 exits immediately.
+- `AUTHENTICODE_SIGN`: preserve optional upstream signing behavior. No mandatory signing service or new certificate storage.
+
+## Dependency scope
+
+Actual pipeline: Git, WinGet as needed, Visual Studio 2022 or newer MSVC/ATL, Windows SDK, LLVM (`clang-cl`, `lld-link`, `llvm-rc`), NASM, CMake, Ninja, .NET SDK/runtime as needed for WiX, WiX and its required extensions. The project is not a Qt/MinGW/GCC build. No Python, uv, WinLibs, Binutils or UPX provisioning belongs in the baseline. Do not copy requirements from another repository. The source checkout defines relevant pins, not this skill.

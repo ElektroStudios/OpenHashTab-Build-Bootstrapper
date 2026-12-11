@@ -243,6 +243,18 @@ These environments helped identify and address several edge cases involving depe
 
 Further testing on different Windows installations and hardware configurations is welcome.
 
+## AI Agent Support
+
+This repository includes project-specific instructions and engineering skills for AI-assisted development and review. They are optional contributor resources and are not required to run the bootstrapper.
+
+- [AGENTS.md](AGENTS.md) — shared project instructions for Codex and compatible agents.
+- [CLAUDE.md](CLAUDE.md) — Claude Code entry point.
+- [OpenHashTab Build Bootstrapper skill](.agents/skills/openhashtab-build-bootstrapper/SKILL.md) — engineering workflow and technical references, mirrored in [`.claude/skills/`](.claude/skills/openhashtab-build-bootstrapper/SKILL.md).
+
+The guidance emphasizes extracting requirements from the selected upstream checkout, reusing verified compatible tools and caches, preserving Visual Studio and Windows SDK selection, maintaining Windows PowerShell 5.1 compatibility, validating dependency integrity, and preventing regressions in source acquisition and MSI packaging.
+
+The two skill copies must remain synchronized. Future dependency changes must follow the actual upstream requirements rather than introduce arbitrary fixed versions or unrelated toolchains.
+
 ## Disclaimer
 
 This is an independent community tool created to provide an optional, convenient way to build OpenHashTab locally. It is not officially affiliated with or maintained by the OpenHashTab project—nor does it share its maintainer's attitude.

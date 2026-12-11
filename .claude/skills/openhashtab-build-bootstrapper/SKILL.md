@@ -1,0 +1,31 @@
+---
+name: openhashtab-build-bootstrapper
+description: Maintain and review the standalone OpenHashTab Windows PowerShell 5.1 build bootstrapper, including dynamic upstream requirement extraction, Git source acquisition, Visual Studio/MSVC/ATL/SDK discovery, LLVM/CMake/Ninja/NASM/WiX provisioning, temporary upstream script adaptation, MSI validation, regression testing, documentation and releases.
+---
+# OpenHashTab Build Bootstrapper engineering protocol
+
+Use this skill for every repository task. Read the mandatory references in full before editing and consult every relevant task reference. The current source and explicit user requirements override stale descriptive baseline details; proposed enhancements are not implemented features.
+
+## Mandatory references (all tasks)
+
+- [Repository and contracts](references/repository-and-contracts.md): scope, build modes, inputs and outputs.
+- [Coding standards](references/coding-standards.md): Windows PowerShell 5.1, defensive programming and process semantics.
+- [Safety and integrity](references/safety-and-integrity.md): filesystem ownership, network trust, dependency and publication safeguards.
+
+## Task-specific references
+
+- [Source acquisition](references/source-acquisition.md): standalone cloning, checkout detection and update policy.
+- [Toolchain resolution](references/toolchain-resolution.md): dynamic upstream extraction, physical VS/MSVC/ATL/SDK inventory, exact and minimum version rules, WiX and NuGet.
+- [Build and deployment](references/build-and-deployment.md): compatibility adapter, architecture selection, CMake and MSI packaging.
+- [Testing and verification](references/testing-and-verification.md): parser fixtures, mock installers, real Windows verification and negative cases.
+- [Lessons and regressions](references/lessons-and-regressions.md): historical safeguards and known limits.
+- [Delivery and release](references/delivery-and-release.md): scope, changed-only ZIP delivery, synchronized skills and documentation.
+
+## Workflow
+
+1. Inspect the supplied checkout, script, README and relevant upstream files at the revision actually selected for the build. Separate implemented behavior, engineering requirements and future enhancements.
+2. Define scope, required invariants, user-authorized side effects, failure/cancellation semantics and architecture requirements. Preserve both build modes.
+3. Extract declared upstream requirements as data, not executable configuration. Validate exact/minimum semantics and supported structures. Prefer compatible installed tools and reusable versioned caches before provisioning missing dependencies.
+4. Review the selected VS instance, actual target-specific libraries, SDK selection, native execution, temporary adapter structure, signing and MSI checks as a single pipeline. Never silence failures to obtain a superficially successful build.
+5. Test relevant positive and negative cases; use isolated Windows environments for installer and build tests. Report exact test evidence and limits. Do not claim a tested MSI install from mere static inspection or file presence.
+6. Update documentation and skills if contracts change; synchronize both copies and deliver only requested changes. Do not modify Git history or remote state.

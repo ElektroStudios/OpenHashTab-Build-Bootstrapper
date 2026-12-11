@@ -6,7 +6,7 @@ This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, in
 
 You can download and run the script on its own: it automatically clones the official OpenHashTab `master` branch if no local source checkout is available beside it. Alternatively, place it in an existing OpenHashTab repository root to build that particular checkout.
 
-It complements the official [`build_all.ps1`](https://github.com/namazso/OpenHashTab/blob/master/build_all.ps1).
+It complements the official [`build_all.ps1`](https://github.com/namazso/OpenHashTab/blob/master/build_all.ps1) and builds upon the PowerShell build script originally submitted in [PR #283](https://github.com/namazso/OpenHashTab/pull/283).
 
 ## Motivation
 

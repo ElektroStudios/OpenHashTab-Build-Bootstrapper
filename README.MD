@@ -1,4 +1,6 @@
-﻿# OpenHashTab Interactive Build Bootstrapper
+﻿![OpenHashTab](./images/banner.png)
+
+# OpenHashTab Interactive Build Bootstrapper
 
 ## Overview
 

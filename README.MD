@@ -202,7 +202,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\src\openhashtab_build
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_bootstrapper.ps1"
 ```
 
-The examples below use the repository layout. For a separate download, omit `src\` from the script path. In a full clone or ZIP, the script recognizes the root by its README and `tests/` directory. Generated files keep their previous locations outside `src/`. A separate download uses its own folder as the starting point.
+The examples below use the repository layout. For a separate download, omit `src\` from the script path. In standalone mode the script uses its own directory as the base for default paths, regardless of the current working directory. In a full clone or ZIP this is `src/`.
 
 Select the desired architecture and confirm the configuration. The script will install Git and WinGet if needed, clone the official `master` branch, resolve the remaining dependencies, and generate the MSI installers.
 
@@ -211,9 +211,8 @@ No manual OpenHashTab clone, source archive download, or separate PowerShell 7 i
 The resulting directory structure will be similar to:
 
 ```text
-OpenHashTab-Build-Bootstrapper/
-├── src/
-│   └── openhashtab_build_bootstrapper.ps1
+OpenHashTab-Build-Bootstrapper/src/
+├── openhashtab_build_bootstrapper.ps1
 ├── OpenHashTab/
 │   ├── .git/
 │   ├── build_all.ps1

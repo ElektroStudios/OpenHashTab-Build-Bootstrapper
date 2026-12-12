@@ -24,4 +24,4 @@ If the preferred copy is unavailable, use the identical alternative. Resolve ref
 
 ## Repository layout
 
-Maintain the standalone entry point at `src/openhashtab_build_bootstrapper.ps1`. Keep `tests/` at the root and run the PowerShell tests from there. Preserve the existing source, cache and output locations when changing script paths.
+Maintain the standalone entry point at `src/openhashtab_build_bootstrapper.ps1`. Keep `tests/` at the root and run the PowerShell tests from there. Resolve standalone defaults beside the script, including when it lives in `src/`. Keep existing checkout behavior and explicit overrides.

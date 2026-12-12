@@ -86,19 +86,6 @@ $originalSdkRoot = [Environment]::GetEnvironmentVariable('OPENHASHTAB_SDKROOT', 
 $originalSdkVersion = [Environment]::GetEnvironmentVariable('OPENHASHTAB_SDKVERSION', 'Process')
 $originalSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
 
-function Get-BootstrapperRoot([string] $ScriptDirectory) {
-    # Recognize the repository layout without treating every folder named src as a checkout.
-    $directory = [IO.DirectoryInfo]::new($ScriptDirectory)
-    if ($directory.Name -ieq 'src' -and $directory.Parent) {
-        $parent = $directory.Parent.FullName
-        if ((Test-Path -LiteralPath (Join-Path $parent 'tests') -PathType Container) -and
-            (Test-Path -LiteralPath (Join-Path $parent 'README.MD') -PathType Leaf)) {
-            return $parent
-        }
-    }
-    return $directory.FullName
-}
-
 # Read a complete line so users can edit the choice before pressing Enter.
 function Read-MenuChoice([string] $Prompt, [string[]] $Allowed) {
     while ($true) {
@@ -1190,7 +1177,7 @@ try {
     $script:BuildPlatforms = @(Get-RequiredBuildPlatforms $script:InstallerPlatforms)
     if ($PSVersionTable.PSVersion -lt [version]'5.1') { throw 'PowerShell 5.1 or later is required.' }
     if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Run this script in 64-bit PowerShell on x64 Windows.' }
-    $scriptDirectory = [IO.Path]::GetFullPath((Get-BootstrapperRoot $PSScriptRoot))
+    $scriptDirectory = [IO.Path]::GetFullPath($PSScriptRoot)
     $standalone = -not (Test-OpenHashTabSource $scriptDirectory)
     if ($standalone) {
         # A partial in-tree checkout must not silently become a nested clone.

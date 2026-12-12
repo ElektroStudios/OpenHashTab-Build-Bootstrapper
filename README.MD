@@ -235,7 +235,7 @@ The update is fast-forward-only and requires a clean checkout. Existing changes,
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_bootstrapper.ps1"
 ```
 
-Select the desired architecture and confirm the configuration. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The script creates `OpenHashTab-build` beside the checkout and publishes each successful build in a new timestamped subdirectory.
+Select the desired architecture and confirm the configuration. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. WiX writes directly to the checkout's original `build\installer` directory. Rebuilding the same targets can replace their MSI files. Only standalone mode creates `OpenHashTab-build`.
 
 ### Build with an existing toolchain
 

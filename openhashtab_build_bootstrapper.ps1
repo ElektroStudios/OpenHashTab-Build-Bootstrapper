@@ -19,8 +19,8 @@
     subdirectory beside this script, or reuses a previously cloned copy.
     Use -UpdateSource to fast-forward an existing standalone clone explicitly.
     The current working directory does not affect source selection.
-    Installers are published in a new timestamped folder under OpenHashTab-build
-    beside the source checkout. CMake intermediates remain in the checkout.
+    Standalone builds publish to OpenHashTab-build beside the checkout.
+    In-tree builds retain the original build\installer output path.
     The official build_all.ps1 is adapted in a temporary file for Windows PowerShell 5.1.
     Missing prerequisites may be installed, including user-level WiX extensions.
     WiX and its extensions are provisioned using a temporary NuGet.Config
@@ -142,7 +142,7 @@ function Confirm-Build([string] $Repository, [bool] $StandaloneMode) {
     $instance = if ($VisualStudioPath) { $VisualStudioPath } else { 'Automatic selection' }
     Write-Host "Source        : $Repository"
     Write-Host "Source mode   : $mode"
-    Write-Host "Output        : $(Get-InstallerRoot $Repository)"
+    Write-Host "Output        : $(Get-InstallerRoot $Repository $StandaloneMode)"
     Write-Host "Build targets : $($script:BuildPlatforms -join ', ')"
     Write-Host "MSI targets   : $($script:InstallerPlatforms -join ', ')"
     Write-Host "Visual Studio : $instance"
@@ -939,7 +939,8 @@ function Ensure-VisualStudio {
     return $path
 }
 
-function Get-InstallerRoot([string] $Repository) {
+function Get-InstallerRoot([string] $Repository, [bool] $StandaloneMode) {
+    if (-not $StandaloneMode) { return (Join-Path $Repository 'build\installer') }
     $parent = [IO.Directory]::GetParent($Repository)
     if ($null -eq $parent) { throw 'The source checkout must have a parent directory for installer output.' }
     $root = Join-Path $parent.FullName 'OpenHashTab-build'
@@ -953,41 +954,53 @@ function Get-InstallerRoot([string] $Repository) {
     return $root
 }
 
-# WiX writes into a fresh directory. Publish only the selected MSI pairs
-# after the upstream build, validation and optional signing have succeeded.
-function Publish-Installers([string] $Repository) {
-    $root = Get-InstallerRoot $Repository
-    [void][IO.Directory]::CreateDirectory($root)
-    $stage = Join-Path $root ('.staging-' + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
-    try {
-        Invoke-UpstreamBuildPS51 $Repository $stage
-        Step 'Checking installers'
-        $ready = Join-Path $stage 'ready'
-        New-Item -ItemType Directory -Path $ready -ErrorAction Stop | Out-Null
-        $results = foreach ($platform in $script:InstallerPlatforms) {
-            foreach ($scope in @('User','Machine')) {
-                $name = "OpenHashTab_${scope}_${platform}.msi"
-                $msi = Join-Path $stage $name
-                if (-not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "Missing installer: $msi" }
-                $file = Get-Item -LiteralPath $msi -Force
-                if (-not $file.Length -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-                    throw "Invalid installer: $msi"
-                }
-                $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256 -ErrorAction Stop).Hash
-                [IO.File]::Move($msi,(Join-Path $ready $name))
-                [pscustomobject]@{ Name = $name; Bytes = $file.Length; Hash = $hash }
+function Get-InstallerResults([string] $Directory) {
+    foreach ($platform in $script:InstallerPlatforms) {
+        foreach ($scope in @('User','Machine')) {
+            $name = "OpenHashTab_${scope}_${platform}.msi"
+            $msi = Join-Path $Directory $name
+            if (-not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "Missing installer: $msi" }
+            $file = Get-Item -LiteralPath $msi -Force
+            if (-not $file.Length -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Invalid installer: $msi"
             }
+            $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256 -ErrorAction Stop).Hash
+            [pscustomobject]@{ Name = $name; Bytes = $file.Length; Hash = $hash }
         }
-        $final = Join-Path $root (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss-fff')
-        [IO.Directory]::Move($ready,$final)
-        foreach ($result in $results) {
-            Write-Host ('{0} ({1:N0} bytes)' -f (Join-Path $final $result.Name),$result.Bytes) -ForegroundColor Green
-            Write-Host "  SHA256: $($result.Hash)"
+    }
+}
+
+function Publish-Installers([string] $Repository, [bool] $StandaloneMode) {
+    $root = Get-InstallerRoot $Repository $StandaloneMode
+    if (-not $StandaloneMode) {
+        # Leave the upstream MSI assignment and all in-tree files in place.
+        Invoke-UpstreamBuildPS51 $Repository
+        Step 'Checking installers'
+        $results = @(Get-InstallerResults $root)
+        $final = $root
+    } else {
+        [void][IO.Directory]::CreateDirectory($root)
+        $stage = Join-Path $root ('.staging-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+        try {
+            Invoke-UpstreamBuildPS51 $Repository $stage
+            Step 'Checking installers'
+            $results = @(Get-InstallerResults $stage)
+            $ready = Join-Path $stage 'ready'
+            New-Item -ItemType Directory -Path $ready -ErrorAction Stop | Out-Null
+            foreach ($result in $results) {
+                [IO.File]::Move((Join-Path $stage $result.Name),(Join-Path $ready $result.Name))
+            }
+            $final = Join-Path $root (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss-fff')
+            [IO.Directory]::Move($ready,$final)
+        } finally {
+            try { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
+            catch { Write-Warning "Could not remove temporary installer directory $stage. $($_.Exception.Message)" }
         }
-    } finally {
-        try { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
-        catch { Write-Warning "Could not remove temporary installer directory $stage. $($_.Exception.Message)" }
+    }
+    foreach ($result in $results) {
+        Write-Host ('{0} ({1:N0} bytes)' -f (Join-Path $final $result.Name),$result.Bytes) -ForegroundColor Green
+        Write-Host "  SHA256: $($result.Hash)"
     }
 }
 
@@ -1091,10 +1104,12 @@ function Invoke-CheckedNative {
             throw "Unexpected upstream script structure: $($check.Name). No build was started."
         }
     }
-    # Redirect the single assignment shared by WiX, validation and signing.
-    $stageLiteral = "'" + $InstallerStage.Replace("'", "''") + "'"
-    $assignment = '            $Msi = Join-Path -Path ' + $stageLiteral + ' -ChildPath "OpenHashTab_${Scope}_$Platform.msi"'
-    $source = [regex]::Replace($source, $msiPattern, $assignment.Replace('$', '$$'))
+    if ($InstallerStage) {
+        # Redirect the single assignment shared by WiX, validation and signing.
+        $stageLiteral = "'" + $InstallerStage.Replace("'", "''") + "'"
+        $assignment = '            $Msi = Join-Path -Path ' + $stageLiteral + ' -ChildPath "OpenHashTab_${Scope}_$Platform.msi"'
+        $source = [regex]::Replace($source, $msiPattern, $assignment.Replace('$', '$$'))
+    }
     $buildLiteral = ($script:BuildPlatforms | ForEach-Object { "'$_'" }) -join ', '
     $installerLiteral = ($script:InstallerPlatforms | ForEach-Object { "'$_'" }) -join ', '
     $platformDeclaration = '$Platforms = @(' + $buildLiteral + ')' + "`r`n" + '$InstallerPlatforms = @(' + $installerLiteral + ')'
@@ -1324,7 +1339,7 @@ try {
             Run $git @('status','--short','--untracked-files=no')
         }
         Step "Building $($script:BuildPlatforms -join ", ") using a temporary PowerShell 5.1 adaptation"
-        Publish-Installers $repo
+        Publish-Installers $repo $standalone
     } finally { Pop-Location }
     $exitCode = 0
     Write-Host "`nBuild completed successfully." -ForegroundColor Green

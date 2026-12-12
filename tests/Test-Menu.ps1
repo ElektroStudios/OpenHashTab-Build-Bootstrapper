@@ -35,4 +35,8 @@ foreach ($answer in @('Y','n',' y ','N')) {
     Step 'Next'
     if ($script:lines[0] -ne '=== OpenHashTab - Build configuration ===' -or $script:lines[-2] -ne '' -or $script:lines[-3] -eq '') { throw 'Incorrect spacing' }
 }
+$script:answers.Enqueue('N')
+$script:lines.Clear()
+$null = Confirm-Build $repo $false
+if ($script:lines -notcontains "Output        : $(Join-Path $repo 'build\installer')") { throw 'Wrong in-tree output' }
 Write-Output 'PASS: explicit confirmation, invalid input, target summary and spacing'

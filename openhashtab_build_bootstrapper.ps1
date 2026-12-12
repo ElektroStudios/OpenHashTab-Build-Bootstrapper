@@ -330,6 +330,12 @@ function Probe-Version([string] $Exe) {
     }
 }
 
+# Check side-by-side versions even when the first PATH hit is incompatible.
+function Find-ToolCandidates([string] $Name) {
+    Get-Command -Name $Name -CommandType Application -All -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.Source } | Select-Object -Unique
+}
+
 function Find-Exe([string] $Name) {
     $cmd = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -ne $cmd) { return $cmd.Source }
@@ -1216,9 +1222,8 @@ try {
     Step "Checking LLVM $script:LlvmVersion"
     $llvmDir = $null
     $standardLlvm = Join-Path $env:ProgramFiles 'LLVM\bin'
-    $pathClang = Find-Exe 'clang-cl.exe'
     $llvmCandidates = @($standardLlvm)
-    if ($pathClang) { $llvmCandidates += (Split-Path -LiteralPath $pathClang) }
+    $llvmCandidates += @(Find-ToolCandidates 'clang-cl.exe' | ForEach-Object { [IO.Path]::GetDirectoryName($_) })
     foreach ($candidate in ($llvmCandidates | Select-Object -Unique)) {
         $clang = Join-Path $candidate 'clang-cl.exe'
         $lld = Join-Path $candidate 'lld-link.exe'
@@ -1249,7 +1254,8 @@ try {
         $cmakeCandidates += (Join-Path $candidate 'CMake\bin\cmake.exe')
         $ninjaDirectories += (Join-Path $candidate 'Ninja')
     }
-    $cmakeCandidates += @((Find-Exe 'cmake.exe'), (Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'))
+    $cmakeCandidates += @(Find-ToolCandidates 'cmake.exe')
+    $cmakeCandidates += (Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe')
     $cmake = $null
     foreach ($candidate in ($cmakeCandidates | Where-Object { $_ } | Select-Object -Unique)) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
@@ -1280,7 +1286,7 @@ try {
     $globalWix = Join-Path $env:USERPROFILE '.dotnet\tools\wix.exe'
     $wixDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) "OpenHashTab\build-tools\wix-$script:WixVersion"
     $privateWix = Join-Path $wixDir 'wix.exe'
-    $candidates = @((Find-Exe 'wix.exe'), $globalWix, $privateWix)
+    $candidates = @(Find-ToolCandidates 'wix.exe') + @($globalWix, $privateWix)
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
             if ((Probe-Version $candidate) -match $script:WixVersionPattern) {

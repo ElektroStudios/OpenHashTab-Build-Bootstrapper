@@ -30,18 +30,18 @@ See also my other [Build Bootstrapper projects](https://github.com/ElektroStudio
 ## Screenshots
 
 <p align="center">
-  <img src="./screenshots/01.png" width="48%" alt="01" />
-  <img src="./screenshots/02.png" width="48%" alt="02" />
+  <img src="./images/screenshot_01.png" width="48%" alt="01" />
+  <img src="./images/screenshot_02.png" width="48%" alt="02" />
 </p>
 
 <p align="center">
-  <img src="./screenshots/03.png" width="48%" alt="03" />
-  <img src="./screenshots/04.png" width="48%" alt="04" />
+  <img src="./images/screenshot_03.png" width="48%" alt="03" />
+  <img src="./images/screenshot_04.png" width="48%" alt="04" />
 </p>
 
 <p align="center">
-  <img src="./screenshots/05.png" width="48%" alt="05" />
-  <img src="./screenshots/06.png" width="48%" alt="06" />
+  <img src="./images/screenshot_05.png" width="48%" alt="05" />
+  <img src="./images/screenshot_06.png" width="48%" alt="06" />
 </p>
 
 ## Features
@@ -181,6 +181,12 @@ Architecture selection always requires an interactive console.
 > **Windows Server Core** and Windows versions earlier than Windows 10 1809 are **not supported**. Due to hard reliances on `IsWow64Process2` and MSIX/AppX, WinGet cannot officially run on Windows Server Core ([microsoft/winget-cli](https://github.com/microsoft/winget-cli#readme)).
 
 ## Usage
+
+### Tool discovery and installer paths
+
+The bootstrapper checks LLVM, CMake and WiX candidates on `PATH` before installing tools. A mismatched first result no longer hides a compatible installation.
+
+Existing checkouts keep installers in `build/installer/`. Standalone builds use the separate `OpenHashTab-build/` directory.
 
 ### Option 1 — Run the standalone script (recommended)
 

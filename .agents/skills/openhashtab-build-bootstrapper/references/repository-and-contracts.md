@@ -21,3 +21,11 @@ Upstream: `https://github.com/namazso/OpenHashTab.git`, branch `master` in stand
 ## Dependency scope
 
 Actual pipeline: Git, WinGet as needed, Visual Studio 2022 or newer MSVC/ATL, Windows SDK, LLVM (`clang-cl`, `lld-link`, `llvm-rc`), NASM, CMake, Ninja, .NET SDK/runtime as needed for WiX, WiX and its required extensions. The project is not a Qt/MinGW/GCC build. No Python, uv, WinLibs, Binutils or UPX provisioning belongs in the baseline. Do not copy requirements from another repository. The source checkout defines relevant pins, not this skill.
+
+## Output, dependencies and verification
+
+Check every LLVM, CMake and WiX candidate on PATH before installing tools. A mismatched first result no longer hides a compatible installation.
+
+Keep the upstream build/installer directory in existing checkouts and the separate OpenHashTab-build directory in standalone mode. Add offline requirement and tool selection tests.
+
+Use regional grouping for displayed counts and sizes. Keep versions, checksums, identifiers and machine inputs literal. Run the offline scripts in `tests/` individually with `-NoProfile` (`Test-Downloads.ps1`, `Test-Menu.ps1`, `Test-Output.ps1`, `Test-Requirements.ps1`).

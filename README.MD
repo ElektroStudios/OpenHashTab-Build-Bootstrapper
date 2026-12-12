@@ -21,12 +21,9 @@ My goal was a fully automated, hassle-free, **click-and-forget experience**: sel
 I have tried to make the script as portable, self-contained, and environment-independent as reasonably possible, so that other users and developers can benefit from it rather than having it tailored exclusively to my own development environment.
 
 > [!NOTE]
-> **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283#issuecomment-7561523402)), where it was abruptly closed by [@namazso](https://github.com/namazso) with a dismissive response:
-> - Assuming that every developer works in C/C++ and already has a Frankenstein toolchain (LLVM, NASM, Ninja, CMake, ATL, Windows SDK, WiX, etc.) installed and configured out of the box—just to build a Windows file properties tab.
-> - Suggesting that otherwise people *"can just ask Claude"*—completely missing the point of a repeatable, deterministic build script designed precisely to avoid ambiguous *"ask AI"* instructions or the need for AI assistance and/or an AI agent subscription.
-> - Disingenuously citing a failed test run in a Windows Server Core container—an environment where WinGet is officially unsupported by Microsoft—as a cheap gotcha.
+> **Why this standalone repository exists:** This script was originally submitted as a contribution to OpenHashTab ([PR #283](https://github.com/namazso/OpenHashTab/pull/283)), where it was closed because the upstream project prefers to keep its existing build workflow as-is, expecting non-technical users to use CI builds and developers to already have the required toolchain configured.
 >
-> Rather than accepting that bad-faith dismissal or letting a working, repeatable automation tool go to waste, I decided to publish and maintain it here independently for anyone who actually wants to build OpenHashTab locally without hassle—and without having to deal with that kind of attitude. There is a world of difference between declining a PR and talking down to someone who volunteered their time.
+> However, not every developer works in C/C++ or maintains a local Frankenstein toolchain (LLVM, NASM, Ninja, CMake, ATL, Windows SDK, WiX, etc.) just to build a Windows file properties tab—nor should building a project from source require piecing together manual steps or relying on ad-hoc AI instructions. I maintain this repository independently for anyone who prefers a repeatable, deterministic, click-and-forget local build.
 
 See also my other [Build Bootstrapper projects](https://github.com/ElektroStudios?tab=repositories&q=Bootstrapper) for a similar approach to Windows build automation.
 
@@ -279,7 +276,7 @@ The two skill copies must remain synchronized. Future dependency changes must fo
 
 ## Disclaimer
 
-This is an independent community tool created to provide an optional, convenient way to build OpenHashTab locally. It is not officially affiliated with or maintained by the OpenHashTab project—nor does it share its maintainer's attitude.
+This is an independent community tool created to provide an optional, convenient way to build OpenHashTab locally. It is not officially affiliated with or maintained by the OpenHashTab project.
 
 ## License
 

@@ -2,7 +2,7 @@
 
 ## Scope and actual baseline
 
-The repository owns `openhashtab_build_bootstrapper.ps1`, not the upstream OpenHashTab application. It automates source acquisition, prerequisite provisioning, native compilation and official MSI packaging. The supplied script identifies itself as version 1.2; inspect current metadata instead of hardcoding this into future changes. Supported host: conventional x64 Windows Desktop (Windows 10 1809+ or Windows 11), elevated 64-bit Windows PowerShell 5.1. PowerShell 7 is not a prerequisite. Target ARM64 is cross-built on the x64 host; it is not an ARM64 host support claim. Server Core and stripped-down systems are outside the documented scope.
+The repository owns `src/openhashtab_build_bootstrapper.ps1`, not the upstream OpenHashTab application. It automates source acquisition, prerequisite provisioning, native compilation and official MSI packaging. The supplied script identifies itself as version 1.2; inspect current metadata instead of hardcoding this into future changes. Supported host: conventional x64 Windows Desktop (Windows 10 1809+ or Windows 11), elevated 64-bit Windows PowerShell 5.1. PowerShell 7 is not a prerequisite. Target ARM64 is cross-built on the x64 host; it is not an ARM64 host support claim. Server Core and stripped-down systems are outside the documented scope.
 
 Upstream: `https://github.com/namazso/OpenHashTab.git`, branch `master` in standalone mode. The authoritative local build inputs are `build_all.ps1`, `CMakeLists.txt`, `CMakePresets.json`, `Setup/Package.wxs` and `.github/workflows/ci.yml`. Read the chosen revision, not a random latest remote file. The bootstrapper must not modify these source files to accommodate itself.
 
@@ -33,3 +33,7 @@ Use regional grouping for displayed counts and sizes. Keep versions, checksums, 
 ## Git working tree
 
 Keep bootstrapper reports, backups and private packaging stages outside the upstream checkout. Never edit upstream Git ignore rules, index or tracked files to hide generated artifacts. Compare Git status before and after a repeated build, including untracked files. Preserve pre-existing changes and recovery files. Keep upstream MSI files under the ignored build/installer directory and temporary adapters outside the checkout. Run `tests/Test-GitStatus.ps1` with Git available.
+
+## Repository layout
+
+Keep `src/openhashtab_build_bootstrapper.ps1` self-contained and keep `tests/` at the repository root. Update README links, test paths and `.sonarcloud.properties` together. Run `tests/Test-Layout.ps1` after layout changes. Preserve the root working directories for full checkouts and the script directory for individual downloads, including standalone folders named `src`. Preserve the release asset filename.

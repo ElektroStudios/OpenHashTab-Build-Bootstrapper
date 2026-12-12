@@ -4,7 +4,7 @@
 
 ## Overview
 
-This repository provides `openhashtab_build_bootstrapper.ps1`, a standalone, interactive PowerShell script designed to automate the entire [OpenHashTab](https://github.com/namazso/OpenHashTab) build process, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the selected architectures and generating validated MSI installers.
+This repository provides [`src/openhashtab_build_bootstrapper.ps1`](src/openhashtab_build_bootstrapper.ps1), a standalone, interactive PowerShell script designed to automate the entire [OpenHashTab](https://github.com/namazso/OpenHashTab) build process, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the selected architectures and generating validated MSI installers.
 
 You can download and run the script on its own: it automatically clones the official OpenHashTab `master` branch if no local source checkout is available beside it. Alternatively, place it in an existing OpenHashTab repository root to build that particular checkout.
 
@@ -190,13 +190,19 @@ Existing checkouts keep installers in `build/installer/`. Standalone builds use 
 
 ### Option 1 — Run the standalone script (recommended)
 
-1. Download [openhashtab_build_bootstrapper.ps1](https://github.com/ElektroStudios/OpenHashTab-Build-Bootstrapper/raw/refs/heads/main/openhashtab_build_bootstrapper.ps1), or download this bootstrapper repository as a ZIP and extract it.
-2. Save or extract it to a directory without whitespace in its full path, for example `C:\OpenHashTab-Build-Bootstrapper`.
-3. Double-click `openhashtab_build_bootstrapper.ps1` to run it (if your system is configured to execute `.ps1` files directly), or open an elevated Windows PowerShell console in that directory and run:
+**Full repository** — Clone or extract this repository to a writable path without spaces, such as `C:\OpenHashTab-Build-Bootstrapper`. Open an elevated 64-bit Windows PowerShell console in the repository root and run
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\src\openhashtab_build_bootstrapper.ps1"
+```
+
+**Single file** — Download [`openhashtab_build_bootstrapper.ps1`](https://raw.githubusercontent.com/ElektroStudios/OpenHashTab-Build-Bootstrapper/main/src/openhashtab_build_bootstrapper.ps1) and run this command from the folder containing the file
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_bootstrapper.ps1"
 ```
+
+The examples below use the repository layout. For a separate download, omit `src\` from the script path. In a full clone or ZIP, the script recognizes the root by its README and `tests/` directory. Generated files keep their previous locations outside `src/`. A separate download uses its own folder as the starting point.
 
 Select the desired architecture and confirm the configuration. The script will install Git and WinGet if needed, clone the official `master` branch, resolve the remaining dependencies, and generate the MSI installers.
 
@@ -206,7 +212,8 @@ The resulting directory structure will be similar to:
 
 ```text
 OpenHashTab-Build-Bootstrapper/
-├── openhashtab_build_bootstrapper.ps1
+├── src/
+│   └── openhashtab_build_bootstrapper.ps1
 ├── OpenHashTab/
 │   ├── .git/
 │   ├── build_all.ps1
@@ -227,14 +234,14 @@ The MSI filenames depend on the selected architectures. The script prints their 
 By default, the script reuses the existing standalone clone without pulling new commits, allowing the same source revision to be rebuilt. To fetch and build the latest official `master` revision, run:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_bootstrapper.ps1" -UpdateSource
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\src\openhashtab_build_bootstrapper.ps1" -UpdateSource
 ```
 
 The update is fast-forward-only and requires a clean checkout. Existing changes, local branches, and divergent history are not discarded. If the `OpenHashTab` destination exists but is not a suitable checkout, move it elsewhere before retrying.
 
 ### Option 2 — Build an existing OpenHashTab checkout
 
-1. Place `openhashtab_build_bootstrapper.ps1` in the root of your existing [OpenHashTab](https://github.com/namazso/OpenHashTab) checkout, alongside `build_all.ps1`.
+1. Copy [`src/openhashtab_build_bootstrapper.ps1`](src/openhashtab_build_bootstrapper.ps1) as `openhashtab_build_bootstrapper.ps1` in the root of your existing [OpenHashTab](https://github.com/namazso/OpenHashTab) checkout, alongside `build_all.ps1`.
 2. Run it from an elevated Windows PowerShell console:
 
 ```powershell
@@ -246,19 +253,19 @@ Select the desired architecture and confirm the configuration. The script builds
 ### Build with an existing toolchain
 
 ```powershell
-.\openhashtab_build_bootstrapper.ps1 -NoInstall
+.\src\openhashtab_build_bootstrapper.ps1 -NoInstall
 ```
 
 ### Build without modifying Visual Studio
 
 ```powershell
-.\openhashtab_build_bootstrapper.ps1 -NoVisualStudioChanges
+.\src\openhashtab_build_bootstrapper.ps1 -NoVisualStudioChanges
 ```
 
 ### Use a specific Visual Studio installation
 
 ```powershell
-.\openhashtab_build_bootstrapper.ps1 -VisualStudioPath 'C:\Program Files\Microsoft Visual Studio\18\Professional'
+.\src\openhashtab_build_bootstrapper.ps1 -VisualStudioPath 'C:\Program Files\Microsoft Visual Studio\18\Professional'
 ```
 
 Replace the example path with the root directory of your registered Visual Studio installation. Each of these commands still requires interactive architecture selection and must be run from an elevated Windows PowerShell console.

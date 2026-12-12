@@ -21,3 +21,7 @@ If the preferred copy is unavailable, use the identical alternative. Resolve ref
 - Preserve the original upstream files, temporary PowerShell 5.1 adapter safeguards, explicit native exit-code handling, selected MSVC/SDK pinning, optional signing, WiX validation and expected MSI checks. Do not bypass an unsupported upstream format or a failed build.
 - Preserve source revisions, local changes, unrelated files and user-owned installations. Keep process environment changes scoped and restored, temporary files operation-owned, and console headings/spacing and diagnostics readable. Do not claim test success that was not observed.
 - Keep README and both skill trees consistent with actual behavior. Do not commit, push, tag, publish, release or change version without explicit authorization. Deliver changed/new files in a ZIP when requested and identify obsolete paths to remove; both skill copies must be byte-identical.
+
+## Repository layout
+
+Maintain the standalone entry point at `src/openhashtab_build_bootstrapper.ps1`. Keep `tests/` at the root and run the PowerShell tests from there. Preserve the existing source, cache and output locations when changing script paths.

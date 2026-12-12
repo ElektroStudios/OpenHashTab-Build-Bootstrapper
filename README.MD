@@ -1,10 +1,10 @@
 ﻿![OpenHashTab](./images/banner.png)
 
-# OpenHashTab Interactive Build Bootstrapper
+# OpenHashTab Build Bootstrapper
 
 ## Overview
 
-This repository provides `bootstrap_and_build_interactive.ps1`, a standalone, interactive PowerShell script designed to automate the entire [OpenHashTab](https://github.com/namazso/OpenHashTab) build process, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the selected architectures and generating validated MSI installers.
+This repository provides `openhashtab_build_bootstrapper.ps1`, a standalone, interactive PowerShell script designed to automate the entire [OpenHashTab](https://github.com/namazso/OpenHashTab) build process, from obtaining the source code, preparing the build environment and installing missing dependencies to compiling the selected architectures and generating validated MSI installers.
 
 You can download and run the script on its own: it automatically clones the official OpenHashTab `master` branch if no local source checkout is available beside it. Alternatively, place it in an existing OpenHashTab repository root to build that particular checkout.
 
@@ -59,6 +59,10 @@ The script always resolves the source location relative to its own directory, re
 
 ### Interactive build configuration
 
+Type the option number and press **Enter**. You can edit your choice before submitting it. Empty or invalid input repeats the prompt. Enter **0** to exit.
+
+Review the source and output paths, compilation and MSI targets, and installation settings. At `Continue? [Y/N]`, type **Y** to proceed or **N** to cancel and press **Enter**. Blank or invalid input repeats the prompt. Cancellation exits immediately before cloning, updating, installing or building.
+
 | Target | Output |
 | --- | --- |
 | x64 | x64 per-user and per-machine MSI installers. |
@@ -67,7 +71,6 @@ The script always resolves the source location relative to its own directory, re
 | x64 + x86 | x64 and x86 per-user and per-machine MSI installers. |
 | All architectures | x64, x86 and ARM64 per-user and per-machine MSI installers. |
 
-- Requires explicit architecture selection in an interactive console. Pressing Enter without a choice does not start a build. Select `0` to exit immediately.
 - Processes only the dependencies and installer targets required by the selected architectures, including the x86 shell extension required by the official x64 and ARM64 MSI installers. The additional x86 compilation does not produce x86 installers unless they are requested.
 
 ### Automatic dependency detection and installation
@@ -133,6 +136,12 @@ Once the build environment is ready, the script automatically:
 - Verifies that the expected installer files exist.
 - Reports the generated installer paths, file sizes, and SHA-256 checksums.
 
+### Download progress
+
+The script prefers `curl.exe` for the Microsoft Visual Studio Build Tools bootstrapper. Its progress meter shows transfer speed and, when the total size is known, an estimated time remaining. If curl is unavailable, the script tries foreground BITS and then `Invoke-WebRequest` with its progress display disabled locally. A curl error is reported without restarting the transfer through another tool.
+
+The script still verifies the Microsoft Authenticode signature and publisher before running the installer. WinGet, NuGet and the Visual Studio Installer manage their own transfers.
+
 ### Reliability and minimal side effects
 
 The script follows a fail-fast approach and explicitly checks native command exit codes.
@@ -157,7 +166,7 @@ It also provides:
 | `-NoVisualStudioChanges` | Prevent Visual Studio installation or modification. |
 | `-UpdateSource` | Fetch and fast-forward an existing clean official `master` checkout in standalone mode. Not applicable in existing checkout mode. |
 | `-NoInstall` | Disable automatic installation of missing prerequisites, including Git and WiX extensions. Source cloning and updating can still occur if Git is available; not an offline guarantee. |
-| `-NoPause` | Skip the final pause. |
+| `-NoPause` | Skip only the final pause. Both prompts still require Enter. |
 
 Architecture selection always requires an interactive console.
 
@@ -175,15 +184,15 @@ Architecture selection always requires an interactive console.
 
 ### Option 1 — Run the standalone script (recommended)
 
-1. Download [bootstrap_and_build_interactive.ps1](https://github.com/ElektroStudios/OpenHashTab-Build-Bootstrapper/raw/refs/heads/main/bootstrap_and_build_interactive.ps1), or download this bootstrapper repository as a ZIP and extract it.
+1. Download [openhashtab_build_bootstrapper.ps1](https://github.com/ElektroStudios/OpenHashTab-Build-Bootstrapper/raw/refs/heads/main/openhashtab_build_bootstrapper.ps1), or download this bootstrapper repository as a ZIP and extract it.
 2. Save or extract it to a directory without whitespace in its full path, for example `C:\OpenHashTab-Build-Bootstrapper`.
-3. Double-click `bootstrap_and_build_interactive.ps1` to run it (if your system is configured to execute `.ps1` files directly), or open an elevated Windows PowerShell console in that directory and run:
+3. Double-click `openhashtab_build_bootstrapper.ps1` to run it (if your system is configured to execute `.ps1` files directly), or open an elevated Windows PowerShell console in that directory and run:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_bootstrapper.ps1"
 ```
 
-Select the desired architecture from the interactive menu. The script will install Git and WinGet if needed, clone the official `master` branch, resolve the remaining dependencies, and generate the MSI installers.
+Select the desired architecture and confirm the configuration. The script will install Git and WinGet if needed, clone the official `master` branch, resolve the remaining dependencies, and generate the MSI installers.
 
 No manual OpenHashTab clone, source archive download, or separate PowerShell 7 installation is required.
 
@@ -191,7 +200,7 @@ The resulting directory structure will be similar to:
 
 ```text
 OpenHashTab-Build-Bootstrapper/
-├── bootstrap_and_build_interactive.ps1
+├── openhashtab_build_bootstrapper.ps1
 └── OpenHashTab/
     ├── .git/
     ├── build_all.ps1
@@ -209,38 +218,38 @@ The MSI filenames depend on the selected architectures. The script prints their 
 By default, the script reuses the existing standalone clone without pulling new commits, allowing the same source revision to be rebuilt. To fetch and build the latest official `master` revision, run:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1" -UpdateSource
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_bootstrapper.ps1" -UpdateSource
 ```
 
 The update is fast-forward-only and requires a clean checkout. Existing changes, local branches, and divergent history are not discarded. If the `OpenHashTab` destination exists but is not a suitable checkout, move it elsewhere before retrying.
 
 ### Option 2 — Build an existing OpenHashTab checkout
 
-1. Place `bootstrap_and_build_interactive.ps1` in the root of your existing [OpenHashTab](https://github.com/namazso/OpenHashTab) checkout, alongside `build_all.ps1`.
+1. Place `openhashtab_build_bootstrapper.ps1` in the root of your existing [OpenHashTab](https://github.com/namazso/OpenHashTab) checkout, alongside `build_all.ps1`.
 2. Run it from an elevated Windows PowerShell console:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\bootstrap_and_build_interactive.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_bootstrapper.ps1"
 ```
 
-Select the desired architecture. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The MSI installers are generated in that checkout's `build\installer` directory.
+Select the desired architecture and confirm the configuration. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The MSI installers are generated in that checkout's `build\installer` directory.
 
 ### Build with an existing toolchain
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -NoInstall
+.\openhashtab_build_bootstrapper.ps1 -NoInstall
 ```
 
 ### Build without modifying Visual Studio
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -NoVisualStudioChanges
+.\openhashtab_build_bootstrapper.ps1 -NoVisualStudioChanges
 ```
 
 ### Use a specific Visual Studio installation
 
 ```powershell
-.\bootstrap_and_build_interactive.ps1 -VisualStudioPath 'C:\Program Files\Microsoft Visual Studio\18\Professional'
+.\openhashtab_build_bootstrapper.ps1 -VisualStudioPath 'C:\Program Files\Microsoft Visual Studio\18\Professional'
 ```
 
 Replace the example path with the root directory of your registered Visual Studio installation. Each of these commands still requires interactive architecture selection and must be run from an elevated Windows PowerShell console.

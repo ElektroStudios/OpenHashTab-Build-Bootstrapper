@@ -2,7 +2,7 @@
 
 ## Scope and actual baseline
 
-The repository owns `bootstrap_and_build_interactive.ps1`, not the upstream OpenHashTab application. It automates source acquisition, prerequisite provisioning, native compilation and official MSI packaging. The supplied script identifies itself as version 1.1; inspect current metadata instead of hardcoding this into future changes. Supported host: conventional x64 Windows Desktop (Windows 10 1809+ or Windows 11), elevated 64-bit Windows PowerShell 5.1. PowerShell 7 is not a prerequisite. Target ARM64 is cross-built on the x64 host; it is not an ARM64 host support claim. Server Core and stripped-down systems are outside the documented scope.
+The repository owns `openhashtab_build_bootstrapper.ps1`, not the upstream OpenHashTab application. It automates source acquisition, prerequisite provisioning, native compilation and official MSI packaging. The supplied script identifies itself as version 1.2; inspect current metadata instead of hardcoding this into future changes. Supported host: conventional x64 Windows Desktop (Windows 10 1809+ or Windows 11), elevated 64-bit Windows PowerShell 5.1. PowerShell 7 is not a prerequisite. Target ARM64 is cross-built on the x64 host; it is not an ARM64 host support claim. Server Core and stripped-down systems are outside the documented scope.
 
 Upstream: `https://github.com/namazso/OpenHashTab.git`, branch `master` in standalone mode. The authoritative local build inputs are `build_all.ps1`, `CMakeLists.txt`, `CMakePresets.json`, `Setup/Package.wxs` and `.github/workflows/ci.yml`. Read the chosen revision, not a random latest remote file. The bootstrapper must not modify these source files to accommodate itself.
 
@@ -15,6 +15,7 @@ Upstream: `https://github.com/namazso/OpenHashTab.git`, branch `master` in stand
 - `-VisualStudioPath`: explicit registered instance selection; explicit path may authorize prerelease modifications. `-AllowPrerelease`: allow modifying a prerelease instance if needed. A complete prerelease can already be reused without modification.
 - `-NoVisualStudioChanges`: prohibit VS installation/modification; other dependency provisioning may still occur. `-NoInstall`: prohibit prerequisite provisioning (Git, WinGet, VS, SDK components, tools, WiX extensions, future optional tools), not source clone/update using an available Git, nor inherently all build-system dependency fetches. Do not advertise offline mode.
 - `-UpdateSource`: standalone only, clean official master, fast-forward only. In-tree use rejects this parameter. `-NoPause`: suppress final pause, not the initial architecture menu; option 0 exits immediately.
+- Show the source, output, compilation and MSI targets and provisioning settings before asking `Continue? [Y/N]`. Both prompts require explicit input followed by Enter. Repeat on blank or invalid input. Only Y permits Git acquisition, updates, installation or building. N exits successfully without a pause even when -NoPause is absent. Run tests/Test-Menu.ps1 for confirmation checks.
 - `AUTHENTICODE_SIGN`: preserve optional upstream signing behavior. No mandatory signing service or new certificate storage.
 
 ## Dependency scope

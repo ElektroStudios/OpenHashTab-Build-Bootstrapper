@@ -28,3 +28,7 @@
 Preserve the current `Step` convention (a blank line before the `=== ... ===` heading), the existing architecture menu layout, aligned diagnostic labels, readable success/error summaries and final pause behavior. Avoid redundant blank lines, doubled headings, misleading install notices, cursor manipulation or incidental cosmetic churn. Keep progress output legible and preserve native exit codes when merging diagnostic streams. Review both success and failure transcripts after any console-output change; do not import formatting assumptions from unrelated repositories.
 
 Keep WinGet output attached to the native console (UTF-8 output encoding restored in `finally`); do not pipe its progress output through the object pipeline. Preserve narrow accepted native exit codes, decimal/hex error diagnostics and immediate post-install revalidation. Avoid redundant blank lines around the existing `Step` headings.
+
+## Console input
+
+Read an entire line with `Read-Host`. Wait for Enter before acting on a menu selection. Reject blank input and invalid or multiple choices. Never use a default or act on a single keystroke. Keep 0 as an explicit exit. Print one blank line after each response and avoid a second separator when a stage follows. Test the menu in a terminal, including editing a choice before pressing Enter.

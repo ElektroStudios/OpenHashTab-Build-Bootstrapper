@@ -6,3 +6,13 @@
 - Do not persistently edit PATH, INCLUDE, TLS settings, NuGet.config, VS catalogs, upstream workflow or build scripts. Preserve process-scoped originals including unset values, console encoding and pushed location in finally. Installer operations themselves may modify machine/user state; disclose that accurately. Do not expose credentials or signing secrets in logs or deliverables.
 - Operate on canonical validated paths; avoid wildcards for user paths and unsafe shell interpolation. Use uniquely named operation-owned temporary scripts/configs/downloads. For new extraction/staging logic validate archive entries and reject traversal, symlink/reparse escapes and collisions; only clean resources owned by the operation. Never delete existing source trees, registered tools, shared caches or prior build outputs as a shortcut. Keep failures visible; cleanup must not conceal the primary exception.
 - Preserve Git local changes, branch, remote and history; no destructive reset/clean/stash or forced checkout. No remote writes, commits, pushes, tags, publishing or release actions without user authorization.
+
+## Windows download transport
+
+Use `Receive-DownloadFile` for direct HTTPS transfers. Prefer System32 `curl.exe`. Only unelevated processes may search PATH if that copy is missing. Keep `--disable` first, disable globbing, restrict curl redirects to HTTPS and pass the output leaf in its parent working directory. Keep the native meter attached to the console. Limit curl to two transient retries and detect stalls without imposing a short deadline on large files. Report nonzero exit codes without switching transports.
+
+When curl is unavailable, try foreground BITS for public files. Poll real byte counts, bound inactivity and clean up only the owned job. Propagate cancellation. If BITS is missing or fails, remove any owned partial file before using `Invoke-WebRequest -UseBasicParsing` with local progress suppression. Keep metadata parsing separate. Never change profiles, bypass integrity checks, replace existing caches or intercept package manager downloads.
+
+Run `tests/Test-Downloads.ps1` for offline dispatch and cancellation checks. On Windows PowerShell 5.1, also exercise real curl, BITS and web transfers, a stalled connection, Ctrl+C, corrupt files and cache reuse.
+
+The script still verifies the Microsoft Authenticode signature and publisher before running the installer. WinGet, NuGet and the Visual Studio Installer manage their own transfers.

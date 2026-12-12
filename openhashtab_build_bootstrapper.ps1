@@ -1,17 +1,19 @@
 ﻿<#PSScriptInfo
-.VERSION 1.1
+.VERSION 1.2
 #>
 
 # Copyright 2026 ElektroStudios
+
 # SPDX-License-Identifier: MIT
 
 #Requires -Version 5.1
 
 <#
 .SYNOPSIS
-    Interactively builds selected OpenHashTab architectures and their MSI packages.
+    Acquires, builds and packages OpenHashTab for Windows.
 .DESCRIPTION
-    Run this script from an interactive Windows console. When placed in the
+    Select an architecture and confirm the configuration with Y before setup.
+    Type N to cancel without cloning, installing or building. When placed in the
     OpenHashTab repository root, it builds that checkout without changing its
     revision. Otherwise, it clones the official master branch into an OpenHashTab
     subdirectory beside this script, or reuses a previously cloned copy.
@@ -44,8 +46,8 @@
     existing clean clone. Never switch branches, reset, or discard local changes.
     Not applicable when the script is placed in the OpenHashTab repository root.
 .PARAMETER NoPause
-    Do not pause after a successful build or an error. Option 0 always exits
-    immediately. The architecture menu always requires an interactive console.
+    Do not pause after a successful build or an error. Both prompts remain
+    interactive. Option 0 and a negative confirmation exit immediately.
 .NOTES
     Supported host: 64-bit Windows on x64, Windows PowerShell 5.1.
     WinGet is needed only for missing WinGet-managed tools. If unavailable,
@@ -71,7 +73,6 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
 # Native exit codes are checked explicitly; avoid double handling under PS 7.
 $PSNativeCommandUseErrorActionPreference = $false
 $exitCode = 1
@@ -83,45 +84,43 @@ $originalSdkRoot = [Environment]::GetEnvironmentVariable('OPENHASHTAB_SDKROOT', 
 $originalSdkVersion = [Environment]::GetEnvironmentVariable('OPENHASHTAB_SDKVERSION', 'Process')
 $originalSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
 
-function Step([string] $Message) {
-    Write-Host "`n=== $Message ===" -ForegroundColor Cyan
+# Read a complete line so users can edit the choice before pressing Enter.
+function Read-MenuChoice([string] $Prompt, [string[]] $Allowed) {
+    while ($true) {
+        $line = Read-Host $Prompt
+        if ($null -eq $line) { throw 'Input ended before a choice was submitted.' }
+        $choice = $line.Trim()
+        Write-Host ''
+        if ($choice -in $Allowed) {
+            $script:MenuGapWritten = $true
+            return $choice
+        }
+        Write-Host ("Enter one of the following options: {0}." -f ($Allowed -join ', ')) -ForegroundColor Yellow
+    }
 }
 
-# Only the six displayed digits are accepted. Ctrl+C is input while reading.
+function Step([string] $Message) {
+    # The prompt already printed the separator before the next stage.
+    if (-not (Get-Variable -Name MenuGapWritten -Scope Script -ValueOnly -ErrorAction Ignore)) { Write-Host '' }
+    $script:MenuGapWritten = $false
+    Write-Host "=== $Message ===" -ForegroundColor Cyan
+}
+
 function Select-BuildPlatforms {
-    if ([Console]::IsInputRedirected) {
-        throw 'An interactive console is required for architecture selection.'
-    }
-    $previousControlC = [Console]::TreatControlCAsInput
-    try {
-        [Console]::TreatControlCAsInput = $true
-        Step 'OpenHashTab - Build architecture'
-        Write-Host '[1] x64'
-        Write-Host '[2] x86'
-        Write-Host '[3] ARM64'
-        Write-Host '[4] x64 + x86'
-        Write-Host '[5] All architectures'
-        Write-Host '[0] Exit'
-        Write-Host ''
-        Write-Host 'Official x64 and ARM64 installers also require the x86 support DLL.'
-        Write-Host 'Only the requested installer architectures will be packaged.'
-        Write-Host 'Missing prerequisites may be installed unless -NoInstall is specified.'
-        Write-Host 'If no local source checkout is present, the official master branch will be cloned.'
-        Write-Host 'Select an option [0-5]: ' -ForegroundColor Yellow -NoNewline
-        while ($true) {
-            $key = [Console]::ReadKey($true)
-            if ($key.Modifiers -ne 0) { continue }
-            switch -CaseSensitive ($key.KeyChar.ToString()) {
-                '0' { Write-Host '0'; return }
-                '1' { Write-Host '1'; return @('x64') }
-                '2' { Write-Host '2'; return @('x86') }
-                '3' { Write-Host '3'; return @('ARM64') }
-                '4' { Write-Host '4'; return @('x86','x64') }
-                '5' { Write-Host '5'; return @('x86','x64','ARM64') }
-            }
-        }
-    } finally {
-        [Console]::TreatControlCAsInput = $previousControlC
+    if ([Console]::IsInputRedirected) { throw 'An interactive console is required for architecture selection.' }
+    Step 'OpenHashTab - Build architecture'
+    Write-Host 'Official x64 and ARM64 installers also require the x86 support DLL.'
+    Write-Host 'Only the requested installer architectures will be packaged.'
+    Write-Host 'Missing prerequisites may be installed unless -NoInstall is specified.'
+    Write-Host 'If no local source checkout is present, the official master branch will be cloned.'
+    Write-Host "`n  [1] x64`n  [2] x86`n  [3] ARM64`n  [4] x64 + x86`n  [5] All architectures`n`n  [0] Exit`n"
+    switch (Read-MenuChoice 'Select an option [0-5]' ([string[]](0..5))) {
+        '0' { return }
+        '1' { return @('x64') }
+        '2' { return @('x86') }
+        '3' { return @('ARM64') }
+        '4' { return @('x86','x64') }
+        '5' { return @('x86','x64','ARM64') }
     }
 }
 
@@ -133,6 +132,22 @@ function Get-RequiredBuildPlatforms([string[]] $Platforms) {
             $platform
         }
     }
+}
+
+function Confirm-Build([string] $Repository, [bool] $StandaloneMode) {
+    Step 'OpenHashTab - Build configuration'
+    $mode = if ($StandaloneMode) { 'Standalone' } else { 'Existing checkout' }
+    $instance = if ($VisualStudioPath) { $VisualStudioPath } else { 'Automatic selection' }
+    Write-Host "Source        : $Repository"
+    Write-Host "Source mode   : $mode"
+    Write-Host "Output        : $(Join-Path $Repository 'build\installer')"
+    Write-Host "Build targets : $($script:BuildPlatforms -join ', ')"
+    Write-Host "MSI targets   : $($script:InstallerPlatforms -join ', ')"
+    Write-Host "Visual Studio : $instance"
+    Write-Host "VS changes    : $(-not ($NoInstall -or $NoVisualStudioChanges))"
+    Write-Host "Update        : $UpdateSource"
+    Write-Host "Install       : $(-not $NoInstall)"
+    return ((Read-MenuChoice 'Continue? [Y/N]' @('Y','N')) -ieq 'Y')
 }
 
 function Get-RequiredVcComponents {
@@ -366,7 +381,127 @@ function Register-ExistingAppInstaller {
 # Microsoft's documented bootstrap mechanism also works on Windows Sandbox:
 # https://learn.microsoft.com/windows/package-manager/winget/#install-winget-on-windows-sandbox
 # Do not install PowerShell 7 or require WinGet to install itself.
+function Quote-NativeArgument([string]$Value) {
+    # Windows CommandLineToArgvW/CRT-compatible quoting, including trailing backslashes.
+    if ($Value.Length -gt 0 -and $Value -notmatch '[\s"]') { return $Value }
+    $b = [System.Text.StringBuilder]::new()
+    [void]$b.Append('"'); $slashes = 0
+    foreach ($ch in $Value.ToCharArray()) {
+        if ($ch -eq '\') { $slashes++; continue }
+        if ($ch -eq '"') { [void]$b.Append(('\' * (2 * $slashes + 1))); [void]$b.Append('"') }
+        else { [void]$b.Append(('\' * $slashes)); [void]$b.Append($ch) }
+        $slashes = 0
+    }
+    [void]$b.Append(('\' * (2 * $slashes))); [void]$b.Append('"'); $b.ToString()
+}
+function Join-NativeArguments([string[]]$Arguments) { (($Arguments | ForEach-Object { Quote-NativeArgument $_ }) -join ' ') }
+function Get-DownloadCurl {
+    # Prefer the Windows-provided executable. Never resolve PowerShell's curl alias.
+    $systemCurl = Join-Path $env:SystemRoot 'System32\curl.exe'
+    if ([IO.File]::Exists($systemCurl)) { return $systemCurl }
+    # An elevated bootstrapper must not execute a user-controlled PATH binary.
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { return $null }
+    } finally { $identity.Dispose() }
+    $command = Get-Command -Name 'curl.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $command) { return $command.Source }
+    return $null
+}
+function Invoke-CurlDownload([string]$Curl,[string]$Uri,[string]$Path) {
+    # Ignore .curlrc. Use the directory and leaf separately to avoid Windows output glob errors.
+    $arguments = @('--disable','--globoff','--fail','--location','--proto','=https','--proto-redir','=https',
+        '--connect-timeout','30','--speed-limit','1','--speed-time','120','--retry','2')
+    $arguments += @('--output',[IO.Path]::GetFileName($Path),'--url',$Uri)
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $Curl
+    $info.WorkingDirectory = [IO.Path]::GetDirectoryName($Path)
+    $info.Arguments = Join-NativeArguments $arguments
+    $info.UseShellExecute = $false
+    # Inherit stdout/stderr so the native meter is visible and never enters a PS pipeline.
+    $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
+    $started = $false
+    try {
+        if (-not $process.Start()) { throw 'Unable to start curl.exe.' }
+        $started = $true
+        while (-not $process.WaitForExit(250)) { }
+        if ($process.ExitCode -ne 0) { throw "curl.exe download failed (exit $($process.ExitCode))." }
+    } finally {
+        # Cancel only this operation's own process, never other curl sessions.
+        if ($started -and -not $process.HasExited) {
+            try { $process.Kill(); $process.WaitForExit() } catch { if (-not $process.HasExited) { throw } }
+        }
+        $process.Dispose()
+    }
+}
+function Invoke-BitsDownload([string]$Uri,[string]$Path) {
+    $job = $null
+    try {
+        Import-Module BitsTransfer -ErrorAction Stop
+        $job = Start-BitsTransfer -Source $Uri -Destination $Path -Priority Foreground -Asynchronous -DisplayName ('Bootstrapper-download-'+[Guid]::NewGuid().ToString('N')) -ErrorAction Stop
+        $lastBytes = [uint64]0; $idle = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            try { $state = Get-BitsTransfer -JobId $job.JobId -ErrorAction Stop }
+            catch {
+                if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { throw [OperationCanceledException]::new('BITS job no longer exists.') }
+                throw
+            }
+            if ($null -eq $state) { throw [OperationCanceledException]::new('BITS job no longer exists.') }
+            $job = $state
+            switch ([string]$job.JobState) {
+                'Transferred' { Complete-BitsTransfer -BitsJob $job -ErrorAction Stop | Out-Null; $job = $null; return }
+                'Error' { throw "BITS transfer failed: $($job.ErrorDescription)" }
+                'TransientError' { throw "BITS transient transfer error: $($job.ErrorDescription)" }
+                { $_ -in @('Cancelled','Canceled') } { throw [OperationCanceledException]::new('BITS transfer was cancelled.') }
+                'Suspended' { throw [OperationCanceledException]::new('BITS transfer was suspended.') }
+                'Acknowledged' { throw 'BITS transfer ended unexpectedly.' }
+            }
+            $received = [uint64]$job.BytesTransferred
+            if ($received -ne $lastBytes) { $lastBytes = $received; $idle.Restart() }
+            if ($idle.Elapsed.TotalSeconds -ge 120) { throw 'BITS transfer made no progress for 120 seconds.' }
+            if ($job.BytesTotal -gt 0 -and $job.BytesTotal -ne [uint64]::MaxValue) {
+                Write-Host ('  BITS: {0:N1} / {1:N1} MiB ({2:N1}%)' -f ($received/1MB),($job.BytesTotal/1MB),(100.0*$received/$job.BytesTotal))
+            } else { Write-Host ('  BITS: {0:N1} MiB received' -f ($received/1MB)) }
+            Start-Sleep -Seconds 5
+        } while ($true)
+    } finally {
+        if ($null -ne $job) { Remove-BitsTransfer -BitsJob $job -Confirm:$false -ErrorAction SilentlyContinue }
+    }
+}
+# Public HTTPS files only. The caller owns staging, verification, promotion and cleanup.
+function Receive-DownloadFile([string]$Uri,[string]$Path,[int]$TimeoutSec=900) {
+    if (-not [IO.Path]::IsPathRooted($Path) -or $Path.Length -ge 260) { throw 'Use a shorter, absolute download path.' }
+    if (-not ([uri]$Uri).IsAbsoluteUri -or ([uri]$Uri).Scheme -ne 'https') { throw 'Only HTTPS downloads are supported.' }
+    if (Test-Path -LiteralPath $Path) { throw 'Download destination already exists; refusing to overwrite it.' }
+    $curl = Get-DownloadCurl
+    if ($curl) {
+        Write-Host 'Download transport: curl.exe'
+        # A present, compatible curl failing is an actionable error, not a reason to redownload.
+        Invoke-CurlDownload $curl $Uri $Path
+    } else {
+        $completed = $false
+        if (Get-Command -Name Start-BitsTransfer -ErrorAction SilentlyContinue) {
+            Write-Host 'Download transport: BITS (foreground)'
+            try { Invoke-BitsDownload $Uri $Path; $completed = $true }
+            catch {
+                if ($_.Exception -is [System.Management.Automation.PipelineStoppedException] -or $_.Exception -is [OperationCanceledException]) { throw }
+                Write-Warning "BITS failed: $($_.Exception.Message). Falling back to Invoke-WebRequest."
+                if ([IO.File]::Exists($Path)) { [IO.File]::Delete($Path) }
+            }
+        }
+        if (-not $completed) {
+            Write-Host 'Download transport: Invoke-WebRequest (console progress disabled)'
+            # Local preference only: avoid the Windows PowerShell 5.1 rendering bottleneck.
+            $ProgressPreference = 'SilentlyContinue'
+            Invoke-WebRequest -UseBasicParsing -Uri $Uri -TimeoutSec $TimeoutSec -OutFile $Path -ErrorAction Stop
+        }
+    }
+    if (-not [IO.File]::Exists($Path) -or (Get-Item -LiteralPath $Path -Force).Length -le 0) { throw 'Download did not produce a nonempty file.' }
+}
+
 function Ensure-WinGet {
+    $ProgressPreference = 'SilentlyContinue'
     Refresh-Path
     $winget = Find-WorkingWinGet
     if ($winget) { return $winget }
@@ -784,9 +919,10 @@ function Ensure-VisualStudio {
     $add = @()
     foreach ($component in $components) { $add += @('--add', $component) }
     $bootstrapper = Join-Path $env:TEMP ('vs_buildtools_' + [guid]::NewGuid().ToString('N') + '.exe')
+    if (Test-Path -LiteralPath $bootstrapper) { throw 'Unexpected installer staging collision.' }
     try {
         $url = 'https://aka.ms/vs/stable/vs_buildtools.exe'
-        Invoke-WebRequest -Uri $url -OutFile $bootstrapper -UseBasicParsing
+        Receive-DownloadFile -Uri $url -Path $bootstrapper
         $signature = Get-AuthenticodeSignature -LiteralPath $bootstrapper
         $signer = if ($null -ne $signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { '<none>' }
         if ($signature.Status -ne 'Valid' -or $signer -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
@@ -958,7 +1094,6 @@ try {
         exit 0
     }
     $script:BuildPlatforms = @(Get-RequiredBuildPlatforms $script:InstallerPlatforms)
-    Step 'Checking prerequisites'
     if ($PSVersionTable.PSVersion -lt [version]'5.1') { throw 'PowerShell 5.1 or later is required.' }
     if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Run this script in 64-bit PowerShell on x64 Windows.' }
     $scriptDirectory = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -976,20 +1111,25 @@ try {
         if ($UpdateSource) { throw '-UpdateSource is available only in standalone mode; update your local checkout manually.' }
     }
     if ($repo -match '\s') { throw "The current upstream NASM rules require a repository path without whitespace: $repo" }
+    if ($standalone -and (Test-Path -LiteralPath $repo)) { Assert-OpenHashTabSource $repo }
+    if (-not (Confirm-Build $repo $standalone)) {
+        $skipPause = $true
+        $exitCode = 0
+        Write-Host 'Build cancelled.'
+        exit 0
+    }
+
+    Step 'Checking prerequisites'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
     if ($standalone) {
         # Git must be available before reading requirements from a missing checkout.
-        if (Test-Path -LiteralPath $repo) { Assert-OpenHashTabSource $repo }
         $git = Resolve-Tool 'git.exe' 'Git.Git' "$env:ProgramFiles\Git\cmd"
         Run $git @('--version')
         Initialize-StandaloneSource $git $repo
     }
     Assert-OpenHashTabSource $repo
     Read-RepositoryRequirements $repo
-    Write-Host "Repository: $repo"
-    Write-Host "Compilation targets: $($script:BuildPlatforms -join ', ')" -ForegroundColor Green
-    Write-Host "Installer targets: $($script:InstallerPlatforms -join ', ')" -ForegroundColor Green
     if (-not $standalone) {
         $git = Resolve-Tool 'git.exe' 'Git.Git' "$env:ProgramFiles\Git\cmd"
         Run $git @('--version')

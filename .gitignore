@@ -1,2 +1,4 @@
 # Local upstream source checkout, including generated build artifacts.
 /OpenHashTab/
+
+release notes.md

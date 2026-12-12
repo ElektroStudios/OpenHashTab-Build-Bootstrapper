@@ -29,3 +29,7 @@ Check every LLVM, CMake and WiX candidate on PATH before installing tools. A mis
 Keep the upstream build/installer directory in existing checkouts and the separate OpenHashTab-build directory in standalone mode. Add offline requirement and tool selection tests.
 
 Use regional grouping for displayed counts and sizes. Keep versions, checksums, identifiers and machine inputs literal. Run the offline scripts in `tests/` individually with `-NoProfile` (`Test-Downloads.ps1`, `Test-Menu.ps1`, `Test-Output.ps1`, `Test-Requirements.ps1`).
+
+## Git working tree
+
+Keep bootstrapper reports, backups and private packaging stages outside the upstream checkout. Never edit upstream Git ignore rules, index or tracked files to hide generated artifacts. Compare Git status before and after a repeated build, including untracked files. Preserve pre-existing changes and recovery files. Keep upstream MSI files under the ignored build/installer directory and temporary adapters outside the checkout. Run `tests/Test-GitStatus.ps1` with Git available.

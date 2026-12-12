@@ -87,6 +87,24 @@ $originalSdkVersion = [Environment]::GetEnvironmentVariable('OPENHASHTAB_SDKVERS
 $originalSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
 
 # Read a complete line so users can edit the choice before pressing Enter.
+function Assert-WindowsFilePath([string] $FilePath, [switch] $Directory) {
+    # Count UTF-16 code units before legacy APIs try to normalize the path.
+    $parentLength = [Math]::Max($FilePath.LastIndexOf('/'),$FilePath.LastIndexOf('\'))
+    if ($Directory) { $parentLength = $FilePath.TrimEnd([char[]]'\/').Length }
+    if ($FilePath.Length -ge 260 -or $parentLength -ge 248) {
+        throw "Windows path too long for legacy tools ($($FilePath.Length) characters, directory $parentLength). Use a shorter workspace. Path: $FilePath"
+    }
+}
+
+function New-StagingPath([string] $Parent, [string] $Prefix) {
+    # Keep the entire GUID while reducing its filename representation to 22 characters.
+    $token = [Convert]::ToBase64String([guid]::NewGuid().ToByteArray()).TrimEnd('=').Replace('+','-').Replace('/','_')
+    $candidate = [IO.Path]::Combine($Parent,($Prefix + $token))
+    Assert-WindowsFilePath $candidate -Directory
+    if (Test-Path -LiteralPath $candidate) { throw "Staging path already exists: $candidate" }
+    return $candidate
+}
+
 function Read-MenuChoice([string] $Prompt, [string[]] $Allowed) {
     while ($true) {
         $line = Read-Host $Prompt
@@ -986,7 +1004,7 @@ function Publish-Installers([string] $Repository, [bool] $StandaloneMode) {
         $final = $root
     } else {
         [void][IO.Directory]::CreateDirectory($root)
-        $stage = Join-Path $root ('.staging-' + [guid]::NewGuid().ToString('N'))
+        $stage = New-StagingPath $root '.staging-'
         New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
         try {
             Invoke-UpstreamBuildPS51 $Repository $stage
@@ -1192,6 +1210,14 @@ try {
         if ($UpdateSource) { throw '-UpdateSource is available only in standalone mode; update your local checkout manually.' }
     }
     if ($repo -match '\s') { throw "The current upstream NASM rules require a repository path without whitespace: $repo" }
+    $installerRoot = Get-InstallerRoot $repo $standalone
+    foreach ($platform in $script:InstallerPlatforms) {
+        $leaf = "OpenHashTab_Machine_$platform.msi"
+        if ($standalone) {
+            # Include the longest temporary path, including the ready directory.
+            Assert-WindowsFilePath "$installerRoot\.staging-$('x' * 22)\ready\$leaf"
+        } else { Assert-WindowsFilePath "$installerRoot\$leaf" }
+    }
     if ($standalone -and (Test-Path -LiteralPath $repo)) { Assert-OpenHashTabSource $repo }
     if (-not (Confirm-Build $repo $standalone)) {
         $skipPause = $true

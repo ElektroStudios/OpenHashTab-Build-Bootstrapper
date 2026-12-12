@@ -182,6 +182,10 @@ Architecture selection always requires an interactive console.
 
 ## Usage
 
+### Windows path length
+
+Use a short checkout path without whitespace for the upstream NASM rules. Leave room for intermediate CMake files as well as MSI packages. Temporary folders use compact identifiers. Checked paths must stay below 260 characters for files and 248 for directories. External tools can create additional files.
+
 ### Tool discovery and installer paths
 
 The bootstrapper checks LLVM, CMake and WiX candidates on `PATH` before installing tools. A mismatched first result no longer hides a compatible installation.

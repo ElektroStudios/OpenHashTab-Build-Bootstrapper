@@ -2,7 +2,7 @@
 
 ## Authoritative extraction (implemented)
 
-`Read-RepositoryRequirements` runs on the resolved local checkout after source acquisition and before compiler/toolchain provisioning. Keep this dependency order. Git/WinGet may be needed earlier to acquire the source. Never replace dynamic extraction with hardcoded values or infer a requirement from tool availability.
+`Read-RepositoryRequirements` runs on the resolved local checkout after source acquisition and before compiler/toolchain provisioning. Keep this dependency order. Git or MinGit may be needed earlier to acquire the source. Never replace dynamic extraction with hardcoded values or infer a requirement from tool availability.
 
 | Requirement | Authoritative input | Semantics |
 | --- | --- | --- |
@@ -42,3 +42,7 @@ Use `Get-UniqueRequirement` or an equally strict parser: require exactly one dis
 If a new dependency genuinely requires direct artifact acquisition, first verify official release source, supported version, architecture and package identity. For GitHub assets use official release metadata (asset `digest` when SHA-256 is present, or an authoritative checksum tied to the exact asset); validate syntax and hash before extraction/execution. A locally computed hash alone is not verification. If trusted required integrity evidence is unavailable, fail or require an explicitly reviewed supported verification method; never fall back to an arbitrary mirror. Check signatures when required, reject archive traversal/reparse escapes, validate actual executable versions/architecture and companion files, and publish staged files only after all checks. Use cache names derived from canonical tool identity, version, architecture and relevant variant; avoid hardcoded transient version folder names, collisions and unverified partial caches. Revalidate on reuse, retain prior versions and protect concurrency; do not indiscriminately purge caches. Current private WiX cache already derives its name from the resolved CI version; no general archive cache manager exists.
 
 GCC/Binutils/WinLibs/UPX are not used in this MSVC/LLVM pipeline. Do not add a WinLibs resolver, GCC/Binutils requirements, or compressor solely because another bootstrapper uses them. If a future upstream change explicitly requires any such tool, establish compatibility and provenance, derive real requirements when available, validate real versions after extraction, and apply all `-NoInstall`/integrity/cache rules (including optional UPX). Document the feature only after implementation and testing.
+
+## Portable dependency regression checks
+
+Reuse an existing Git executable or a validated MinGit cache. Download the official Git for Windows x64 MinGit ZIP only when needed. Require the GitHub release SHA-256 before extraction and restore the process PATH on exit. Keep Git available for version metadata in Git checkouts. Skip it for local source archives. Retain WinGet for other prerequisites. Run `tests/Test-PortableGit.ps1` offline.

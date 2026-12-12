@@ -33,7 +33,7 @@
     The Windows SDK is selected by its actual files, not a pinned SDK version.
     If required, a stable SDK component is resolved from the selected VS catalog.
     Unsupported upstream formats fail before compiler/toolchain provisioning.
-    Standalone mode may first need Git (and WinGet) to acquire the source.
+    Standalone mode reuses Git or downloads verified MinGit to acquire the source.
 .PARAMETER VisualStudioPath
     Select a particular registered Visual Studio 2022 or newer instance.
 .PARAMETER AllowPrerelease
@@ -629,6 +629,202 @@ function Resolve-Tool([string] $Name, [string] $Package, [string] $PreferredDire
 
 # Resolve source relative to the script, never to the caller's working directory.
 # Require all build entry points before accepting a local checkout.
+function Expand-ToolZip([string] $Archive, [string] $Stage, [string] $FinalRoot = '') {
+    $ProgressPreference = 'Continue'
+    $activity = 'Extracting ' + [IO.Path]::GetFileName($Archive)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Add-Type -AssemblyName System.IO.Compression -ErrorAction Stop
+    $stream = [IO.File]::OpenRead($Archive)
+    $zip = $null
+    try {
+        $zip = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Read,$true)
+        $total = $zip.Entries.Count
+        if (-not $total) { throw "Empty ZIP: $Archive" }
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $paths = [Collections.Generic.List[string]]::new($total)
+        $separator = [IO.Path]::DirectorySeparatorChar
+        $prefix = [IO.Path]::GetFullPath($Stage) + $separator
+        $longestPrefix = $prefix
+        if ($FinalRoot) {
+            $published = [IO.Path]::GetFullPath($FinalRoot) + $separator
+            if ($published.Length -gt $prefix.Length) { $longestPrefix = $published }
+        }
+        $attributesAvailable = $null -ne $zip.Entries[0].PSObject.Properties['ExternalAttributes']
+        Write-Progress -Id 31 -Activity $activity -Status ('Checking {0:N0} entries' -f $total) -PercentComplete 0
+        foreach ($entry in $zip.Entries) {
+            $name = $entry.FullName.Replace('\','/')
+            $directory = $name.EndsWith('/')
+            if ($name -match '(^/|//|[\x00-\x1f:<>|?*"]|[ .](/|$)|(^|/)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|/|$))' -or
+                -not $name -or ($directory -and $entry.Length) -or
+                ($attributesAvailable -and (($entry.ExternalAttributes -band 0x400) -or
+                    (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000))) {
+                throw "Unsafe ZIP entry: $name"
+            }
+            # Check the deeper tree before writing anything or trying either extractor.
+            if ($longestPrefix.Length + $name.Length -ge 248) {
+                Assert-WindowsFilePath ($longestPrefix + $name) -Directory:$directory
+            }
+            $path = [IO.Path]::GetFullPath($prefix + $name.Replace([char]'/',$separator))
+            if (-not $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or
+                -not $seen.Add($path.TrimEnd($separator))) { throw "Unsafe or duplicate ZIP entry: $name" }
+            $paths.Add($path)
+        }
+        New-Item -ItemType Directory -Path $Stage -ErrorAction Stop | Out-Null
+        try {
+            Expand-ZipEntries $zip $paths $activity
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -is [OperationCanceledException] -or $cause -is [Management.Automation.PipelineStoppedException] -or
+                $cause -is [IO.InvalidDataException] -or $cause -is [UnauthorizedAccessException] -or
+                $cause -is [Security.SecurityException] -or $cause -is [IO.PathTooLongException] -or
+                ($cause.HResult -band 65535) -in @(39,112)) { throw }
+            Write-Warning ".NET extraction failed: $($cause.Message). Retrying with Expand-Archive."
+            [IO.Directory]::Delete($Stage,$true)
+            New-Item -ItemType Directory -Path $Stage -ErrorAction Stop | Out-Null
+            Write-Progress -Id 31 -Activity $activity -Status 'Retrying with Expand-Archive' -PercentComplete -1
+            & {
+                $ProgressPreference = 'SilentlyContinue'
+                Expand-Archive -LiteralPath $Archive -DestinationPath $Stage -ErrorAction Stop
+            }
+            # Older module versions can skip entries. Check the complete retry.
+            for ($i = 0; $i -lt $total; $i++) {
+                $path = $paths[$i]
+                if ($path.EndsWith([string]$separator)) {
+                    [void][IO.Directory]::CreateDirectory($path)
+                } elseif (-not [IO.File]::Exists($path) -or [IO.FileInfo]::new($path).Length -ne $zip.Entries[$i].Length) {
+                    throw "Incomplete Expand-Archive output: $path"
+                }
+            }
+        }
+        Write-Host ('Extracted {0:N0} entries in {1:N1} s.' -f $total,$clock.Elapsed.TotalSeconds)
+    } finally {
+        if ($null -ne $zip) { $zip.Dispose() }
+        $stream.Dispose()
+        Write-Progress -Id 31 -Activity $activity -Completed
+    }
+}
+
+function Expand-ZipEntries($Zip, $Paths, [string] $Activity) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    $total = $Zip.Entries.Count
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $parents = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $done = 0
+    foreach ($entry in $Zip.Entries) {
+        $path = $Paths[$done]
+        if ($path.EndsWith([string][IO.Path]::DirectorySeparatorChar)) {
+            [void][IO.Directory]::CreateDirectory($path)
+        } else {
+            $parent = [IO.Path]::GetDirectoryName($path)
+            if ($parents.Add($parent)) { [void][IO.Directory]::CreateDirectory($parent) }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$path,$false)
+        }
+        $done++
+        if ($timer.ElapsedMilliseconds -ge 500 -or $done -eq $total) {
+            $percent = [Math]::Floor(100.0 * $done / $total)
+            Write-Progress -Id 31 -Activity $Activity -Status ('{0}% ({1:N0} / {2:N0} entries)' -f $percent,$done,$total) -PercentComplete $percent
+            $timer.Restart()
+        }
+    }
+}
+
+function Assert-PortableDirectory([string] $Directory) {
+    $item = [IO.DirectoryInfo]::new($Directory)
+    while ($null -ne $item) {
+        if ((Test-Path -LiteralPath $item.FullName) -and
+            (-not $item.Exists -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Unsafe tool directory: $($item.FullName)"
+        }
+        $item = $item.Parent
+    }
+}
+
+function Test-PortableTool([string] $Exe, [string] $VersionPattern) {
+    if (-not [IO.File]::Exists($Exe)) { return $false }
+    Assert-PortableDirectory ([IO.Path]::GetDirectoryName($Exe))
+    if ([IO.File]::GetAttributes($Exe) -band [IO.FileAttributes]::ReparsePoint) { throw "Linked executable: $Exe" }
+    return ((Capture $Exe @('--version')) -match $VersionPattern)
+}
+
+function Get-PortableTool([string] $Root, [string] $Name, [string] $Repository,
+                          [string] $AssetPattern, [string] $RelativeExe, [string] $VersionPattern) {
+    $destination = Join-Path $Root $Name
+    $exe = Join-Path $destination $RelativeExe
+    Assert-PortableDirectory $destination
+    if (Test-Path -LiteralPath $destination) {
+        if (Test-PortableTool $exe $VersionPattern) { return $exe }
+        throw "Incomplete $Name cache. Inspect or move it aside: $destination"
+    }
+    if ($NoInstall) { throw "$Name unavailable (-NoInstall)." }
+    Step "Resolving portable $Name for Windows x64"
+    $ProgressPreference = 'SilentlyContinue'
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -UseBasicParsing -TimeoutSec 60 -Headers @{ 'User-Agent' = 'Windows-Build-Bootstrapper' }
+    $assets = @($release.assets | Where-Object { $_.name -cmatch $AssetPattern })
+    if ($release.draft -or $release.prerelease -or $assets.Count -ne 1) { throw "Expected one stable $Name x64 ZIP." }
+    $asset = $assets[0]
+    $tag = $release.tag_name
+    $url = "https://github.com/$Repository/releases/download/$tag/$($asset.name)"
+    if ($tag -cnotmatch '^v?[0-9][0-9A-Za-z.-]*$' -or $asset.browser_download_url -cne $url -or
+        -not $asset.PSObject.Properties['digest'] -or $asset.digest -notmatch '^sha256:([a-f0-9]{64})$') {
+        throw "Missing or invalid official $Name release URL or SHA-256."
+    }
+    $hash = $Matches[1]
+    $downloads = Join-Path $Root 'downloads'
+    Assert-PortableDirectory $downloads
+    $archive = Join-Path $downloads "$Name-$hash.zip"
+    Assert-WindowsFilePath $archive
+    [void][IO.Directory]::CreateDirectory($downloads)
+    if (-not (Test-Path -LiteralPath $archive)) {
+        $partial = (New-StagingPath $downloads '.dl-') + '.part'
+        try {
+            Write-Host "Downloading: $url"
+            Receive-DownloadFile -Uri $url -Path $partial
+            if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ine $hash) { throw "$Name SHA-256 mismatch." }
+            [IO.File]::Move($partial,$archive)
+        } finally {
+            if ([IO.File]::Exists($partial)) { [IO.File]::Delete($partial) }
+        }
+    } elseif (([IO.File]::GetAttributes($archive) -band [IO.FileAttributes]::ReparsePoint) -or
+              (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $hash) {
+        throw "Unsafe or corrupt cached ZIP: $archive"
+    }
+    $stage = New-StagingPath $Root '.kit-'
+    try {
+        Expand-ToolZip $archive $stage -FinalRoot $destination
+        if (-not (Test-PortableTool (Join-Path $stage $RelativeExe) $VersionPattern)) { throw "Invalid portable $Name executable." }
+        [IO.Directory]::Move($stage,$destination)
+    } finally {
+        if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) }
+    }
+    if (-not (Test-PortableTool $exe $VersionPattern)) { throw "$Name failed validation at $exe" }
+    return $exe
+}
+
+function Find-Git {
+    $candidates = @(Get-Command 'git.exe' -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    foreach ($root in @($env:ProgramFiles,$env:LOCALAPPDATA)) {
+        if ($root) { $candidates += Join-Path $root 'Git/cmd/git.exe'; $candidates += Join-Path $root 'Programs/Git/cmd/git.exe' }
+    }
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if ([IO.File]::Exists($candidate)) {
+            try { if ((Capture $candidate @('--version')) -match '^git version \d+\.') { return $candidate } }
+            catch { Write-Verbose $_.Exception.Message }
+        }
+    }
+    return ''
+}
+
+function Ensure-Git([string] $Root) {
+    $exe = Find-Git
+    if (-not $exe) {
+        $exe = Get-PortableTool $Root 'MinGit' 'git-for-windows/git' '^MinGit-[0-9]+(?:\.[0-9]+)+-64-bit\.zip$' 'cmd/git.exe' '^git version \d+\.'
+    }
+    # Expose Git to subprocesses only. The outer finally restores PATH.
+    $env:Path = [IO.Path]::GetDirectoryName($exe) + [IO.Path]::PathSeparator + $env:Path
+    Write-Host "Git: $exe"
+    return $exe
+}
+
 function Test-OpenHashTabSource([string] $Path) {
     foreach ($relative in @('build_all.ps1','CMakeLists.txt','CMakePresets.json','Setup\Package.wxs','.github\workflows\ci.yml')) {
         if (-not (Test-Path -LiteralPath (Join-Path $Path $relative) -PathType Leaf)) { return $false }
@@ -1229,18 +1425,16 @@ try {
     Step 'Checking prerequisites'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    if ($standalone) {
-        # Git must be available before reading requirements from a missing checkout.
-        $git = Resolve-Tool 'git.exe' 'Git.Git' "$env:ProgramFiles\Git\cmd"
-        Run $git @('--version')
-        Initialize-StandaloneSource $git $repo
+    # Upstream derives version information from Git tags when metadata exists.
+    $git = ''
+    if ($standalone -or (Test-Path -LiteralPath (Join-Path $repo '.git'))) {
+        $tools = Join-Path (Split-Path -Parent $repo) 'OpenHashTab-toolchain'
+        if ($tools -ieq $repo) { throw 'The toolchain directory cannot be the source directory.' }
+        $git = Ensure-Git $tools
     }
+    if ($standalone) { Initialize-StandaloneSource $git $repo }
     Assert-OpenHashTabSource $repo
     Read-RepositoryRequirements $repo
-    if (-not $standalone) {
-        $git = Resolve-Tool 'git.exe' 'Git.Git' "$env:ProgramFiles\Git\cmd"
-        Run $git @('--version')
-    }
     $vs = Ensure-VisualStudio
     $vs = Ensure-ArchitectureDependencies $vs
     Write-Host "Visual Studio: $vs"
@@ -1366,7 +1560,7 @@ try {
     Step 'Building current repository checkout'
     Push-Location -LiteralPath $repo
     try {
-        if (Test-Path -LiteralPath '.git') {
+        if ($git -and (Test-Path -LiteralPath '.git')) {
             Run $git @('log','-1','--oneline')
             Run $git @('status','--short','--untracked-files=no')
         }

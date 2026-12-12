@@ -77,7 +77,7 @@ Review the source and output paths, compilation and MSI targets, and installatio
 
 | Dependency | Resolution |
 | --- | --- |
-| Git | Reuses a working installation or installs `Git.Git` through WinGet. |
+| Git | Reuses working Git or caches verified [MinGit](https://github.com/git-for-windows/git/releases) in OpenHashTab-toolchain/ when required. |
 | WinGet | Used when missing WinGet-managed prerequisites must be installed. Attempts App Installer registration, then bootstraps the client through Microsoft's `Microsoft.WinGet.Client` PowerShell module. |
 | Visual Studio Build Tools | Reuses a suitable Visual Studio 2022 or newer installation or installs the required build tools. |
 | MSVC and ATL | Detects and provisions the components required by the selected architectures. |
@@ -182,6 +182,10 @@ Architecture selection always requires an interactive console.
 
 ## Usage
 
+### Portable dependencies
+
+The first MinGit download uses the latest stable x64 ZIP and its SHA-256 from the official GitHub release. Later runs use the local executable without a release lookup. `-NoInstall` allows existing tools only. The cache is a sibling of the source directory. Git supplies revision metadata in a Git checkout. Local source archives without `.git` skip Git acquisition. Other prerequisites can still use WinGet.
+
 ### Windows path length
 
 Use a short checkout path without whitespace for the upstream NASM rules. Leave room for intermediate CMake files as well as MSI packages. Temporary folders use compact identifiers. Checked paths must stay below 260 characters for files and 248 for directories. External tools can create additional files.
@@ -208,7 +212,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_boo
 
 The examples below use the repository layout. For a separate download, omit `src\` from the script path. In standalone mode the script uses its own directory as the base for default paths, regardless of the current working directory. In a full clone or ZIP this is `src/`.
 
-Select the desired architecture and confirm the configuration. The script will install Git and WinGet if needed, clone the official `master` branch, resolve the remaining dependencies, and generate the MSI installers.
+Select the desired architecture and confirm the configuration. The script will reuse Git or prepare portable MinGit, clone the official `master` branch, resolve the remaining dependencies, and generate the MSI installers.
 
 No manual OpenHashTab clone, source archive download, or separate PowerShell 7 installation is required.
 

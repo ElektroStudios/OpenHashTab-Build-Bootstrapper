@@ -9,3 +9,7 @@
 # AI submitted artifacts
 commit.txt
 release*notes.md
+
+# Portable Git for standalone builds
+/src/OpenHashTab-toolchain/
+/OpenHashTab-toolchain/

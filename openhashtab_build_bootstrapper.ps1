@@ -19,6 +19,8 @@
     subdirectory beside this script, or reuses a previously cloned copy.
     Use -UpdateSource to fast-forward an existing standalone clone explicitly.
     The current working directory does not affect source selection.
+    Installers are published in a new timestamped folder under OpenHashTab-build
+    beside the source checkout. CMake intermediates remain in the checkout.
     The official build_all.ps1 is adapted in a temporary file for Windows PowerShell 5.1.
     Missing prerequisites may be installed, including user-level WiX extensions.
     WiX and its extensions are provisioned using a temporary NuGet.Config
@@ -140,7 +142,7 @@ function Confirm-Build([string] $Repository, [bool] $StandaloneMode) {
     $instance = if ($VisualStudioPath) { $VisualStudioPath } else { 'Automatic selection' }
     Write-Host "Source        : $Repository"
     Write-Host "Source mode   : $mode"
-    Write-Host "Output        : $(Join-Path $Repository 'build\installer')"
+    Write-Host "Output        : $(Get-InstallerRoot $Repository)"
     Write-Host "Build targets : $($script:BuildPlatforms -join ', ')"
     Write-Host "MSI targets   : $($script:InstallerPlatforms -join ', ')"
     Write-Host "Visual Studio : $instance"
@@ -937,8 +939,60 @@ function Ensure-VisualStudio {
     return $path
 }
 
+function Get-InstallerRoot([string] $Repository) {
+    $parent = [IO.Directory]::GetParent($Repository)
+    if ($null -eq $parent) { throw 'The source checkout must have a parent directory for installer output.' }
+    $root = Join-Path $parent.FullName 'OpenHashTab-build'
+    if ($root -ieq $Repository) { throw 'Installer output cannot be the source directory.' }
+    if (Test-Path -LiteralPath $root) {
+        $item = Get-Item -LiteralPath $root -Force
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Expected an ordinary output directory: $root"
+        }
+    }
+    return $root
+}
+
+# WiX writes into a fresh directory. Publish only the selected MSI pairs
+# after the upstream build, validation and optional signing have succeeded.
+function Publish-Installers([string] $Repository) {
+    $root = Get-InstallerRoot $Repository
+    [void][IO.Directory]::CreateDirectory($root)
+    $stage = Join-Path $root ('.staging-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+    try {
+        Invoke-UpstreamBuildPS51 $Repository $stage
+        Step 'Checking installers'
+        $ready = Join-Path $stage 'ready'
+        New-Item -ItemType Directory -Path $ready -ErrorAction Stop | Out-Null
+        $results = foreach ($platform in $script:InstallerPlatforms) {
+            foreach ($scope in @('User','Machine')) {
+                $name = "OpenHashTab_${scope}_${platform}.msi"
+                $msi = Join-Path $stage $name
+                if (-not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "Missing installer: $msi" }
+                $file = Get-Item -LiteralPath $msi -Force
+                if (-not $file.Length -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Invalid installer: $msi"
+                }
+                $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256 -ErrorAction Stop).Hash
+                [IO.File]::Move($msi,(Join-Path $ready $name))
+                [pscustomobject]@{ Name = $name; Bytes = $file.Length; Hash = $hash }
+            }
+        }
+        $final = Join-Path $root (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss-fff')
+        [IO.Directory]::Move($ready,$final)
+        foreach ($result in $results) {
+            Write-Host ('{0} ({1:N0} bytes)' -f (Join-Path $final $result.Name),$result.Bytes) -ForegroundColor Green
+            Write-Host "  SHA256: $($result.Hash)"
+        }
+    } finally {
+        try { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
+        catch { Write-Warning "Could not remove temporary installer directory $stage. $($_.Exception.Message)" }
+    }
+}
+
 # Convert the upstream script without modifying the repository.
-function Invoke-UpstreamBuildPS51([string] $RepositoryPath) {
+function Invoke-UpstreamBuildPS51([string] $RepositoryPath, [string] $InstallerStage) {
     $upstream = Join-Path $RepositoryPath 'build_all.ps1'
     $source = Get-Content -LiteralPath $upstream -Raw
     $tokens = $null
@@ -1021,7 +1075,9 @@ function Invoke-CheckedNative {
     $wixPattern = '(?m)^([ \t]*)wix(?=[ \t])'
     $signPattern = '(?m)^([ \t]*)&[ \t]+\$Env:AUTHENTICODE_SIGN(?=[ \t])'
     $platformPattern = '(?m)^[ \t]*\$Platforms[ \t]*=[ \t]*"x86"[ \t]*,[ \t]*"x64"[ \t]*,[ \t]*"ARM64"[ \t]*(?=\r?$)'
+    $msiPattern = '(?m)^[ \t]*\$Msi[ \t]*=[ \t]*' + [regex]::Escape('"build\installer\OpenHashTab_${Scope}_$Platform.msi"') + '[ \t]*(?=\r?$)'
     $checks = @(
+        @{ Pattern = $msiPattern; Count = 1; Name = 'MSI output path' }
         @{ Pattern = $platformPattern; Count = 1; Name = 'platform declaration' }
         @{ Pattern = $versionPattern; Count = 1; Name = 'PowerShell version requirement' }
         @{ Pattern = $preferencePattern; Count = 1; Name = 'native error preference' }
@@ -1035,6 +1091,10 @@ function Invoke-CheckedNative {
             throw "Unexpected upstream script structure: $($check.Name). No build was started."
         }
     }
+    # Redirect the single assignment shared by WiX, validation and signing.
+    $stageLiteral = "'" + $InstallerStage.Replace("'", "''") + "'"
+    $assignment = '            $Msi = Join-Path -Path ' + $stageLiteral + ' -ChildPath "OpenHashTab_${Scope}_$Platform.msi"'
+    $source = [regex]::Replace($source, $msiPattern, $assignment.Replace('$', '$$'))
     $buildLiteral = ($script:BuildPlatforms | ForEach-Object { "'$_'" }) -join ', '
     $installerLiteral = ($script:InstallerPlatforms | ForEach-Object { "'$_'" }) -join ', '
     $platformDeclaration = '$Platforms = @(' + $buildLiteral + ')' + "`r`n" + '$InstallerPlatforms = @(' + $installerLiteral + ')'
@@ -1264,18 +1324,7 @@ try {
             Run $git @('status','--short','--untracked-files=no')
         }
         Step "Building $($script:BuildPlatforms -join ", ") using a temporary PowerShell 5.1 adaptation"
-        Invoke-UpstreamBuildPS51 $repo
-        Step 'Checking installers'
-        foreach ($platform in $script:InstallerPlatforms) {
-            foreach ($scope in @('User','Machine')) {
-                $msi = Join-Path $repo "build\installer\OpenHashTab_${scope}_${platform}.msi"
-                if (-not (Test-Path -LiteralPath $msi -PathType Leaf)) { throw "Missing installer: $msi" }
-                $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash
-                $length = (Get-Item -LiteralPath $msi).Length
-                Write-Host "$msi ($length bytes)" -ForegroundColor Green
-                Write-Host "  SHA256: $hash"
-            }
-        }
+        Publish-Installers $repo
     } finally { Pop-Location }
     $exitCode = 0
     Write-Host "`nBuild completed successfully." -ForegroundColor Green

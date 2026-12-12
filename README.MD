@@ -201,15 +201,18 @@ The resulting directory structure will be similar to:
 ```text
 OpenHashTab-Build-Bootstrapper/
 ├── openhashtab_build_bootstrapper.ps1
-└── OpenHashTab/
-    ├── .git/
-    ├── build_all.ps1
-    ├── CMakeLists.txt
-    └── build/
-        └── installer/
-            ├── OpenHashTab_User_x64.msi
-            └── OpenHashTab_Machine_x64.msi
+├── OpenHashTab/
+│   ├── .git/
+│   ├── build_all.ps1
+│   ├── CMakeLists.txt
+│   └── build/
+└── OpenHashTab-build/
+    └── yyyy-MM-dd_HH-mm-ss-fff/
+        ├── OpenHashTab_User_x64.msi
+        └── OpenHashTab_Machine_x64.msi
 ```
+
+CMake keeps its build files under the checkout. The temporary PowerShell adapter directs WiX to a fresh staging directory under `OpenHashTab-build`. After validation and optional signing, only the requested MSI pairs are published in a new timestamped folder. Existing installers stay untouched, including older files in `OpenHashTab/build/installer`.
 
 The MSI filenames depend on the selected architectures. The script prints their absolute paths and SHA-256 checksums when the build succeeds.
 
@@ -232,7 +235,7 @@ The update is fast-forward-only and requires a clean checkout. Existing changes,
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\openhashtab_build_bootstrapper.ps1"
 ```
 
-Select the desired architecture and confirm the configuration. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The MSI installers are generated in that checkout's `build\installer` directory.
+Select the desired architecture and confirm the configuration. The script builds the existing checkout as-is; it does not clone, fetch, pull, or switch its branch. The script creates `OpenHashTab-build` beside the checkout and publishes each successful build in a new timestamped subdirectory.
 
 ### Build with an existing toolchain
 

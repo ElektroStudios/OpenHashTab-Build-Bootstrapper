@@ -6,7 +6,7 @@
 
 | Requirement | Authoritative input | Semantics |
 | --- | --- | --- |
-| LLVM | `.github/workflows/ci.yml`, literal `choco install llvm ... --version` | Exact CI version of clang-cl and lld-link; confirm llvm-rc exists in the same kit |
+| LLVM | `.github/workflows/ci.yml`, literal `choco install llvm ... --version` | Exact CI version of clang-cl and lld-link; confirm llvm-rc and llvm-readobj exist in the same kit |
 | WiX | CI, literal `dotnet tool install --global wix ... --version` | Exact CI version |
 | WiX extensions | `build_all.ps1` literal `-ext` identifiers and CI `wix extension add --global` versioned references | Every required extension must map to one exact version; reject conflicts/unpinned references |
 | CMake | `CMakeLists.txt`, `cmake_minimum_required(VERSION ...)` | Minimum version, not exact pin; handle supported range syntax without ignoring the lower bound |
@@ -32,7 +32,7 @@ Use `Get-UniqueRequirement` or an equally strict parser: require exactly one dis
 
 ## Other tools and WiX
 
-- LLVM: check `clang-cl.exe`, `lld-link.exe`, `llvm-rc.exe` in one directory and validate exact CI versions of clang/lld before and after WinGet provisioning. Do not mix kits. Use process PATH ordering so CMake selects the validated tools. If incompatible shared LLVM exists, preserve it and report a compatible side-by-side option; don't force replacement.
+- Verify clang-cl and lld-link versions and require llvm-rc and llvm-readobj in the same kit. Keep compatible installations intact.
 - CMake: consider bundled VS CMake and existing PATH/standard installations; verify minimum using numeric version comparisons. Ninja: reuse bundled VS or existing working Ninja. NASM: reuse compatible executable; retain upstream path constraints. Prefer actual compatible versions, not new installs for convenience.
 - WiX: inspect working PATH, global .NET tool and `%LOCALAPPDATA%/OpenHashTab/build-tools/wix-<resolved-version>/wix.exe`; use exact CI version. Install private pinned tool only as needed. Do not silently overwrite an unusable private installation. .NET SDK/runtime discovery must satisfy the tool's requirements and supported roll-forward rules; existing implementation uses SDK 9+ roll-forward or appropriate SDK 6–8 with runtime 6. Treat those as current implementation constraints, not future universal pins. The package ID for fallback SDK provisioning is implementation-specific; verify before changing it.
 - Provision WiX from official NuGet.org with operation-owned temporary NuGet config, clearing inherited disabled sources/mappings as supported. Preserve user NuGet settings and restore working directory. Probe CLI support for explicit source/config options. Check exact healthy extension entries; damaged or wrong versions are not acceptable. `wix extension list --global` exit 2 with empty output is the narrow accepted no-extensions result; other errors are fatal. Keep exact versioned references in adapted build.
@@ -46,3 +46,15 @@ GCC/Binutils/WinLibs/UPX are not used in this MSVC/LLVM pipeline. Do not add a W
 ## Portable dependency regression checks
 
 Reuse an existing Git executable or a validated MinGit cache. Download the official Git for Windows x64 MinGit ZIP only when needed. Require the GitHub release SHA-256 before extraction and restore the process PATH on exit. Keep Git available for version metadata in Git checkouts. Skip it for local source archives. Retain WinGet for other prerequisites. Run `tests/Test-PortableGit.ps1` offline.
+
+## Portable LLVM and NASM
+
+LLVM and NASM share the `OpenHashTab-toolchain/` directory beside the source. Compatible tools and extracted caches are reused first. When needed, CMake extracts selected Windows tools and Clang resources from the official LLVM x64 `.tar.xz` matching the upstream CI version. The first download can approach 1 GB. GitHub release metadata supplies its SHA-256.
+
+Upstream does not pin NASM. The script reads the x64 version and SHA-256 from the [Scoop Main manifest](https://github.com/ScoopInstaller/Main/blob/master/bucket/nasm.json) and accepts only the matching official [NASM](https://www.nasm.us/) ZIP. Scoop is never installed or executed. Both tools use the current process PATH. If verification fails, the script stops. You can also supply compatible tools on PATH.
+
+## Visual Studio runtime dependencies
+
+When Windows PowerShell x86 is missing, the bootstrapper checks the required Visual C++ redistributables before an authorized Visual Studio installation or modification. It reads the selected instance's catalog. For a new installation, the signed Build Tools bootstrapper downloads a temporary runtime layout for its channel. This can transfer files even when the installed versions are sufficient.
+
+The selected components determine the runtime architectures. The x64 package can require x86 as a dependency. Each installed version is checked separately. Only missing or older runtimes are installed system-wide, using the Visual Studio cache or a verified Microsoft download. The script checks SHA-256, Microsoft Authenticode and the installed version. Both `-NoInstall` and `-NoVisualStudioChanges` disable this workaround. Other missing Windows components can still prevent setup.

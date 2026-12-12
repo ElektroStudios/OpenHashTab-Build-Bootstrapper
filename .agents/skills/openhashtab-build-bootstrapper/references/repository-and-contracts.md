@@ -2,7 +2,7 @@
 
 ## Scope and actual baseline
 
-The repository owns `src/openhashtab_build_bootstrapper.ps1`, not the upstream OpenHashTab application. It automates source acquisition, prerequisite provisioning, native compilation and official MSI packaging. The supplied script identifies itself as version 1.2; inspect current metadata instead of hardcoding this into future changes. Supported host: conventional x64 Windows Desktop (Windows 10 1809+ or Windows 11), elevated 64-bit Windows PowerShell 5.1. PowerShell 7 is not a prerequisite. Target ARM64 is cross-built on the x64 host; it is not an ARM64 host support claim. Server Core and stripped-down systems are outside the documented scope.
+The repository owns `src/openhashtab_build_bootstrapper.ps1`, not the upstream OpenHashTab application. It automates source acquisition, prerequisite provisioning, native compilation and official MSI packaging. The supplied script identifies itself as version 1.2; inspect current metadata instead of hardcoding this into future changes. Supported host: conventional x64 Windows Desktop (Windows 10 1809+ or Windows 11), elevated 64-bit Windows PowerShell 5.1. PowerShell 7 is not a prerequisite. Target ARM64 is cross-built on the x64 host; it is not an ARM64 host support claim. Server Core remains unsupported. See toolchain-resolution.md for the limited workaround on hosts without x86 PowerShell.
 
 Upstream: `https://github.com/namazso/OpenHashTab.git`, branch `master` in standalone mode. The authoritative local build inputs are `build_all.ps1`, `CMakeLists.txt`, `CMakePresets.json`, `Setup/Package.wxs` and `.github/workflows/ci.yml`. Read the chosen revision, not a random latest remote file. The bootstrapper must not modify these source files to accommodate itself.
 

@@ -165,6 +165,9 @@ function Confirm-Build([string] $Repository, [bool] $StandaloneMode) {
     Write-Host "MSI targets   : $($script:InstallerPlatforms -join ', ')"
     Write-Host "Visual Studio : $instance"
     Write-Host "VS changes    : $(-not ($NoInstall -or $NoVisualStudioChanges))"
+    if (-not ($NoInstall -or $NoVisualStudioChanges) -and (Test-MissingX86PowerShell)) {
+        Write-Host 'VC++ runtimes : Before VS setup, update missing or outdated x86/x64 runtimes system-wide (PowerShell x86 absent).'
+    }
     Write-Host "Update        : $UpdateSource"
     Write-Host "Install       : $(-not $NoInstall)"
     return ((Read-MenuChoice 'Continue? [Y/N]' @('Y','N')) -ieq 'Y')
@@ -825,6 +828,119 @@ function Ensure-Git([string] $Root) {
     return $exe
 }
 
+function Get-VerifiedToolArchive([string] $Root,[string] $Leaf,[string] $Url,[string] $Hash) {
+    if ($NoInstall) { throw "Tool provisioning is disabled by -NoInstall: $Leaf" }
+    if ($Hash -notmatch '^[a-f0-9]{64}$') { throw "Missing SHA-256 for $Leaf" }
+    $downloads = Join-Path $Root 'downloads'
+    Assert-PortableDirectory $downloads
+    $archive = Join-Path $downloads $Leaf
+    Assert-WindowsFilePath $archive
+    [void][IO.Directory]::CreateDirectory($downloads)
+    if (Test-Path -LiteralPath $archive) {
+        if (([IO.File]::GetAttributes($archive) -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $Hash) { throw "Unsafe or corrupt archive: $archive" }
+        Write-Host "Reusing verified $archive"
+    } else {
+        $partial = (New-StagingPath $downloads '.dl-') + '.part'
+        try {
+            Write-Host "Downloading: $Url"
+            Receive-DownloadFile -Uri $Url -Path $partial
+            if ((Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ine $Hash) { throw "SHA-256 mismatch: $Leaf" }
+            [IO.File]::Move($partial,$archive)
+        } finally { if ([IO.File]::Exists($partial)) { [IO.File]::Delete($partial) } }
+    }
+    return $archive
+}
+
+function Test-LlvmBin([string] $Bin) {
+    foreach ($name in @('clang-cl.exe','lld-link.exe','llvm-rc.exe','llvm-readobj.exe')) {
+        if (-not [IO.File]::Exists((Join-Path $Bin $name))) { return $false }
+    }
+    return ((Probe-Version (Join-Path $Bin 'clang-cl.exe')) -match $script:LlvmVersionPattern -and
+            (Probe-Version (Join-Path $Bin 'lld-link.exe')) -match $script:LldVersionPattern)
+}
+
+function Expand-LlvmKit([string] $CMake,[string] $Archive,[string] $Stage,[string] $Folder) {
+    # Extract the Windows compiler, linker, resource tools and Clang resource directory.
+    $files = @('clang-cl','clang','lld-link','llvm-rc','llvm-readobj','llvm-lib','llvm-ar','llvm-mt',
+               'llvm-cvtres','llvm-ranlib','llvm-dlltool','llvm-objcopy','llvm-objdump','llvm-nm','llvm-strip','clang-scan-deps')
+    $members = @($files | ForEach-Object { "$Folder/bin/$_.exe" }) + @("$Folder/lib/clang")
+    Write-Progress -Id 31 -Activity 'Extracting portable LLVM' -Status 'CMake is extracting the Windows toolchain' -PercentComplete -1
+    try {
+        Push-Location -LiteralPath $Stage
+        try { Run $CMake (@('-E','tar','xf',$Archive,'--') + $members) }
+        finally { Pop-Location }
+    } finally { Write-Progress -Id 31 -Activity 'Extracting portable LLVM' -Completed }
+}
+
+function Get-PortableLlvm([string] $Root,[string] $CMake) {
+    $version = $script:LlvmVersion
+    $destination = Join-Path $Root "LLVM-$version"
+    $bin = Join-Path $destination 'bin'
+    Assert-PortableDirectory $bin
+    if (Test-Path -LiteralPath $destination) {
+        if (Test-LlvmBin $bin) { return $bin }
+        throw "Invalid LLVM cache. Inspect or move it aside: $destination"
+    }
+    if ($NoInstall) { throw "LLVM $version missing (-NoInstall)." }
+    $ProgressPreference = 'SilentlyContinue'
+    $tag = "llvmorg-$version"
+    $folder = "clang+llvm-$version-x86_64-pc-windows-msvc"
+    $name = "$folder.tar.xz"
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/llvm/llvm-project/releases/tags/$tag" -UseBasicParsing -TimeoutSec 60 -Headers @{'User-Agent'='OpenHashTab-Build-Bootstrapper'}
+    $assets = @($release.assets | Where-Object { $_.name -ceq $name })
+    if ($release.tag_name -cne $tag -or $release.draft -or $release.prerelease -or $assets.Count -ne 1 -or
+        -not $assets[0].PSObject.Properties['digest'] -or $assets[0].digest -notmatch '^sha256:[a-f0-9]{64}$') {
+        throw "No unambiguous SHA-256 verified Windows x64 LLVM archive for $tag."
+    }
+    $url = "https://github.com/llvm/llvm-project/releases/download/$tag/" + $name.Replace('+','%2B')
+    if ($assets[0].browser_download_url -cnotin @($url,$url.Replace('%2B','+'))) { throw 'Unexpected LLVM release URL.' }
+    $archive = Get-VerifiedToolArchive $Root "LLVM-$version.tar.xz" $url $assets[0].digest.Substring(7)
+    $stage = New-StagingPath $Root '.llvm-'
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+    try {
+        $ProgressPreference = 'Continue'
+        Expand-LlvmKit $CMake $archive $stage $folder
+        $kit = Join-Path $stage $folder
+        if (-not (Test-LlvmBin (Join-Path $kit 'bin'))) { throw "Extracted LLVM failed validation: $kit" }
+        [IO.Directory]::Move($kit,$destination)
+    } finally { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) } }
+    if (-not (Test-LlvmBin $bin)) { throw "LLVM relocation failed: $bin" }
+    return $bin
+}
+
+function Resolve-Nasm([string] $Root) {
+    $destination = Join-Path $Root 'NASM'
+    $exe = Join-Path $destination 'nasm.exe'
+    $candidates = @(Find-ToolCandidates 'nasm.exe') + @((Join-Path $env:ProgramFiles 'NASM/nasm.exe'),$exe)
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if ($candidate -eq $exe) { Assert-PortableDirectory $destination }
+        if ([IO.File]::Exists($candidate) -and (Probe-Version $candidate) -match '^NASM version \d+\.\d+') { return $candidate }
+    }
+    if (Test-Path -LiteralPath $destination) { throw "Invalid NASM cache: $destination" }
+    if ($NoInstall) { throw 'NASM missing (-NoInstall).' }
+    # Upstream declares no NASM pin. Read only the checksum and version from Scoop Main.
+    $ProgressPreference = 'SilentlyContinue'
+    $metadata = Invoke-RestMethod -Uri 'https://raw.githubusercontent.com/ScoopInstaller/Main/master/bucket/nasm.json' -UseBasicParsing -TimeoutSec 60
+    $version = $metadata.version
+    if ($version -notmatch '^\d+\.\d+(?:\.\d+)?$') { throw 'Invalid NASM release version.' }
+    $name = "nasm-$version-win64.zip"
+    $url = "https://www.nasm.us/pub/nasm/releasebuilds/$version/win64/$name"
+    $asset = $metadata.architecture.'64bit'
+    if ($asset.url -cne $url) { throw 'Unexpected NASM archive URL.' }
+    $archive = Get-VerifiedToolArchive $Root $name $url $asset.hash
+    $stage = New-StagingPath $Root '.nasm-'
+    $pattern = '^NASM version ' + [regex]::Escape($version) + '(?=\s|$)'
+    try {
+        Expand-ToolZip $archive $stage
+        $kit = Join-Path $stage "nasm-$version"
+        if (-not (Test-PortableTool (Join-Path $kit 'nasm.exe') $pattern)) { throw 'NASM version mismatch.' }
+        [IO.Directory]::Move($kit,$destination)
+    } finally { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) } }
+    if (-not (Test-PortableTool $exe $pattern)) { throw 'NASM relocation failed.' }
+    return $exe
+}
+
 function Test-OpenHashTabSource([string] $Path) {
     foreach ($relative in @('build_all.ps1','CMakeLists.txt','CMakePresets.json','Setup\Package.wxs','.github\workflows\ci.yml')) {
         if (-not (Test-Path -LiteralPath (Join-Path $Path $relative) -PathType Leaf)) { return $false }
@@ -909,12 +1025,157 @@ function Write-VsInstallerDiagnostics([datetime] $Started) {
     }
 }
 
-function Run-VsInstaller([string] $Exe, [string[]] $Arguments) {
+function Get-VcRuntimeVersion([string] $Arch) {
+    $view = if ($Arch -eq 'x86') { 'Registry32' } else { 'Registry64' }
+    $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine',$view)
+    try {
+        $key = $hive.OpenSubKey("SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\$Arch")
+        if ($null -eq $key) { return }
+        try {
+            if ($key.GetValue('Installed',0) -eq 1) {
+                return [version]::new([int]$key.GetValue('Major'),[int]$key.GetValue('Minor'),[int]$key.GetValue('Bld'))
+            }
+        } finally { $key.Dispose() }
+    } finally { $hive.Dispose() }
+}
+
+function Test-MissingX86PowerShell {
+    return -not [IO.File]::Exists((Join-Path $env:SystemRoot 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'))
+}
+
+function Get-SetupRuntimePlan($Manifest,[string[]] $Architectures) {
+    $id = 'Microsoft.VisualCpp.Redist.14.Latest'
+    $packages = @($Manifest.packages | Where-Object { $_.id -eq $id })
+    foreach ($arch in $Architectures) {
+        $items = @($packages | Where-Object { $_.chip -eq $arch })
+        if ($items.Count -ne 1 -or $items[0].version -notmatch '^14\.\d+\.\d+(?:\.\d+)?$') {
+            throw "Ambiguous Visual C++ runtime metadata for $arch."
+        }
+        $package = $items[0]
+        $version = [version]$package.version
+        $target = [version]::new($version.Major,$version.Minor,$version.Build)
+        $current = Get-VcRuntimeVersion $arch
+        Write-Host "VC++ $arch runtime: installed [$current], setup requires $target"
+        if ($current -and $current -ge $target) { continue }
+        $name = "VC_redist.$arch.exe"
+        $files = @($package.payloads | Where-Object { $_.fileName -ieq $name })
+        if ($files.Count -ne 1 -or $files[0].sha256 -notmatch '^[a-f0-9]{64}$') {
+            throw "Missing or ambiguous SHA-256 for $name in Visual Studio catalog."
+        }
+        $url = if ($files[0].PSObject.Properties['url']) { [string]$files[0].url } else { '' }
+        [pscustomobject]@{
+            Arch=$arch; Target=$target; Name=$name; Url=$url; Hash=$files[0].sha256
+            Relative="$id,version=$version,chip=$arch\$name"
+        }
+    }
+}
+
+function Get-SetupRuntimeFile($Package,[string] $Stage) {
+    $file = Join-Path $Stage $Package.Name
+    $cache = Join-Path $env:ProgramData 'Microsoft\VisualStudio\Packages'
+    $layout = Join-Path $Stage 'layout'
+    foreach ($dir in @($cache,$layout)) {
+        $source = Join-Path $dir $Package.Relative
+        if ([IO.File]::Exists($source)) {
+            Write-Host "Reusing $source"
+            [IO.File]::Copy($source,$file,$false)
+            break
+        }
+    }
+    if (-not [IO.File]::Exists($file)) {
+        if ($Package.Url -notmatch ('^https://download\.visualstudio\.microsoft\.com/download/pr/[-a-z0-9/]+/' + [regex]::Escape($Package.Name) + '$')) {
+            throw "No official download URL for $($Package.Name)."
+        }
+        Receive-DownloadFile -Uri $Package.Url -Path $file
+    }
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ine $Package.Hash) { throw "Runtime SHA-256 mismatch: $file" }
+    $signature = Get-AuthenticodeSignature -LiteralPath $file
+    if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or
+        $signature.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') { throw "Invalid Microsoft signature for $file." }
+    return $file
+}
+
+function Install-SetupRuntime($Package,[string] $File) {
+    $arch = $Package.Arch
+    $current = Get-VcRuntimeVersion $arch
+    if ($current -and $current -ge $Package.Target) { return }
+    Write-Host "Installing Visual C++ $arch runtime $($Package.Target) directly."
+    $process = Start-Process -FilePath $File -ArgumentList '/install /passive /norestart' -WorkingDirectory (Split-Path -Parent $File) -Wait -PassThru
+    if ($process.ExitCode -in @(1641,3010)) { throw "Visual C++ $arch requires a restart. Restart Windows and rerun." }
+    if ($process.ExitCode -notin @(0,1638)) { throw "Visual C++ $arch setup failed ($($process.ExitCode))." }
+    $installed = Get-VcRuntimeVersion $arch
+    if (-not $installed -or $installed -lt $Package.Target) { throw "Visual C++ $arch failed post-install verification." }
+    Write-Host "Verified Visual C++ $arch runtime $installed."
+}
+
+function Get-SetupRuntimeArchitectures($Manifest,[string[]] $SetupArgs) {
+    # Walk required edges only. An unqualified runtime targets the x64 host.
+    $queue = [Collections.Generic.Queue[string]]::new()
+    for ($i=0; $i -lt $SetupArgs.Count-1; $i++) {
+        if ($SetupArgs[$i] -eq '--add') { $queue.Enqueue($SetupArgs[$i+1]) }
+    }
+    $seen = @{}
+    $index = @{}
+    $redist = 'Microsoft.VisualCpp.Redist.14.Latest'
+    foreach ($pkg in $Manifest.packages) {
+        $key = $pkg.id
+        if ($key -eq $redist) { $key += '/' + $pkg.chip }
+        if ($pkg.PSObject.Properties['dependencies']) { $index[$key] += @($pkg.dependencies) }
+    }
+    while ($queue.Count) {
+        $id = $queue.Dequeue()
+        if ($seen[$id]) { continue }
+        $seen[$id] = $true
+        foreach ($deps in $index[$id]) {
+            if ($null -eq $deps) { continue }
+            foreach ($entry in $deps.PSObject.Properties) {
+                $rule = $entry.Value
+                if ($null -ne $rule -and $rule.PSObject.Properties['type'] -and $rule.type -in @('Optional','Recommended')) { continue }
+                $next = $entry.Name
+                if ($next -eq $redist) {
+                    $chip = if ($null -ne $rule -and $rule.PSObject.Properties['chip']) { $rule.chip } else { 'x64' }
+                    $next += '/' + $chip
+                }
+                $queue.Enqueue($next)
+            }
+        }
+    }
+    foreach ($arch in 'x86','x64') { if ($seen["$redist/$arch"]) { $arch } }
+}
+
+function Initialize-VcRuntimes([string] $Bootstrapper,[string] $InstanceRoot,[string[]] $SetupArgs) {
+    if ($NoInstall -or $NoVisualStudioChanges -or -not (Test-MissingX86PowerShell)) { return }
+    Step 'Windows PowerShell x86 missing - checking Visual C++ runtimes before VS setup'
+    $stage = New-StagingPath ([IO.Path]::GetTempPath()) 'vc-'
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+    try {
+        if ($InstanceRoot) {
+            $manifest = Get-VsCatalog $InstanceRoot
+        } else {
+            # Ask the already authenticated bootstrapper to resolve its own channel.
+            # Layout mode downloads files only. Do not execute VCRedistInstall.ps1.
+            $layout = Join-Path $stage 'layout'
+            $argsText = '--layout "' + $layout + '" --add Microsoft.VisualStudio.Component.VC.Redist.14.Latest --lang en-US --passive --wait --norestart'
+            $proc = Start-Process -FilePath $Bootstrapper -ArgumentList $argsText -WorkingDirectory $stage -PassThru -Wait
+            if ($proc.ExitCode -ne 0) { throw "Visual Studio runtime layout failed ($($proc.ExitCode))." }
+            $manifest = [IO.File]::ReadAllText((Join-Path $layout 'Catalog.json')) | ConvertFrom-Json
+        }
+        $required = @(Get-SetupRuntimeArchitectures $manifest $SetupArgs)
+        if (-not $required.Count) { return }
+        $plan = @(Get-SetupRuntimePlan $manifest $required)
+        $files = @{}
+        foreach ($item in $plan) { $files[$item.Arch] = Get-SetupRuntimeFile $item $stage }
+        foreach ($item in $plan) { Install-SetupRuntime $item $files[$item.Arch] }
+    } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+function Run-VsInstaller([string] $Exe, [string[]] $Arguments, [string] $InstanceRoot = '') {
     if ($NoInstall -or $NoVisualStudioChanges) { throw 'Visual Studio installation or modification is disabled.' }
     $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Visual Studio setup requires elevation. Rerun this script from an administrator console, or install the listed components manually.'
     }
+    Initialize-VcRuntimes $Exe $InstanceRoot $Arguments
     Write-Host "> $Exe $($Arguments -join ' ')" -ForegroundColor DarkGray
     $started = Get-Date
     $process = Start-Process -FilePath $Exe -ArgumentList $Arguments -WorkingDirectory ([IO.Path]::GetTempPath()) -Wait -PassThru
@@ -1000,7 +1261,7 @@ function Get-CompleteSdk {
 
 # Only called when no installed SDK satisfies the selected architectures.
 # Use the selected VS instance's local catalog, not another instance's channel.
-function Resolve-SdkComponent([string] $Root) {
+function Get-VsCatalog([string] $Root) {
     $instances = Capture $script:VsWhere @('-all','-products','*','-prerelease','-format','json') | ConvertFrom-Json
     $matching = @($instances | Where-Object { $_.installationPath.TrimEnd('\') -eq $Root.TrimEnd('\') })
     if ($matching.Count -ne 1 -or $matching[0].instanceId -notmatch '^[A-Za-z0-9_-]+$') {
@@ -1008,13 +1269,16 @@ function Resolve-SdkComponent([string] $Root) {
     }
     $catalog = Join-Path $env:ProgramData "Microsoft\VisualStudio\Packages\_Instances\$($matching[0].instanceId)\catalog.json"
     if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { throw "Visual Studio SDK component catalog not found: $catalog. Install a complete Windows SDK using Visual Studio Installer." }
-    $manifest = Get-Content -LiteralPath $catalog -Raw | ConvertFrom-Json
+    return (Get-Content -LiteralPath $catalog -Raw | ConvertFrom-Json)
+}
+function Resolve-SdkComponent([string] $Root) {
+    $manifest = Get-VsCatalog $Root
     $choices = @(foreach ($package in $manifest.packages) {
         if ($package.id -match '^Microsoft\.VisualStudio\.Component\.Windows(?:10|11)SDK\.(?<build>\d+)$') {
             [pscustomobject]@{ Id = [string]$package.id; Build = [int]$Matches['build'] }
         }
     })
-    if ($choices.Count -eq 0) { throw "No versioned Windows SDK components were found in $catalog. Install a complete SDK manually." }
+    if ($choices.Count -eq 0) { throw "No versioned Windows SDK components were found in $Root. Install a complete SDK manually." }
     $selected = $choices | Sort-Object -Property @{Expression={$_.Build};Descending=$true},Id | Select-Object -First 1
     Write-Host "SDK component resolved from the selected Visual Studio catalog: $($selected.Id)"
     return $selected.Id
@@ -1106,7 +1370,7 @@ function Ensure-ArchitectureDependencies([string] $Root) {
         if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Visual Studio Installer not found: $setup" }
         $arguments = @('modify','--installPath',('"' + $Root + '"'),'--passive','--norestart')
         foreach ($component in $newMissing) { $arguments += @('--add',$component) }
-        Run-VsInstaller $setup $arguments
+        Run-VsInstaller $setup $arguments -InstanceRoot $Root
         $requestedComponents += $newMissing
     }
     Write-Host "MSVC toolset: $($best.Toolset)" -ForegroundColor Green
@@ -1247,6 +1511,52 @@ function Invoke-UpstreamBuildPS51([string] $RepositoryPath, [string] $InstallerS
     }
 
     $nativeWrapper = @'
+# CMake can omit quotes around paths with parentheses when there are no spaces.
+# Handle both standard rules and custom COMMAND entries after every configure.
+function Protect-NinjaToolPaths([string] $Platform) {
+    if ($Platform -notin @('x86','x64','ARM64')) { throw "Unexpected preset: $Platform" }
+    $utf8 = [Text.UTF8Encoding]::new($false,$true)
+    foreach ($relative in @('CMakeFiles/rules.ninja','build.ninja')) {
+        $path = (Get-Location).ProviderPath
+        foreach ($part in (@('build',$Platform) + ($relative -split '/'))) {
+            $path = Join-Path $path $part
+            if (-not (Test-Path -LiteralPath $path)) { break }
+            if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Refusing to edit linked Ninja output: $path"
+            }
+        }
+        if (-not [IO.File]::Exists($path)) { continue }
+        $original = $utf8.GetString([IO.File]::ReadAllBytes($path))
+        if ($original -notmatch '(?m)^# CMAKE generated file: DO NOT EDIT!') { continue }
+        $updated = [regex]::Replace($original, '(?im)^[ \t]*command[ \t]*=[^\r\n]*', [Text.RegularExpressions.MatchEvaluator]{
+            param($line)
+            $command = $line.Value
+            if (-not $command.Contains('(') -and -not $command.Contains(')')) { return $command }
+            # The outer cmd /C quotes delimit the command, not the individual paths.
+            $shell = [regex]::Match($command,'(?i)^(.*?\bcmd(?:\.exe)?"?\s+(?:/\w+\s+)*/c\s+")(.+)("[ \t]*)$')
+            if ($shell.Success) { $command = $shell.Groups[2].Value }
+            # Skip quoted strings. Preserve /out:, @, other switch prefixes and Ninja's escaped drive colon.
+            $token = '(?i)"[^"]*"|(?<!\S)(?<prefix>@|[-/][a-z0-9_-]+[:=]|-I|-L)?(?<file>[a-z]\$?:[\\/][^\s"<>|&]*[()][^\s"<>|&]*)(?=\s|$)'
+            $result = [regex]::Replace($command,$token,[Text.RegularExpressions.MatchEvaluator]{
+                param($item)
+                if (-not $item.Groups['file'].Success) { return $item.Value }
+                return $item.Groups['prefix'].Value + '"' + $item.Groups['file'].Value + '"'
+            })
+            if ($shell.Success) { return $shell.Groups[1].Value + $result + $shell.Groups[3].Value }
+            return $result
+        })
+        if ($updated -ceq $original) { continue }
+        $temp = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+        try {
+            [IO.File]::WriteAllText($temp,$updated,$utf8)
+            [IO.File]::Replace($temp,$path,[System.Management.Automation.Language.NullString]::Value)
+            Write-Host "Quoted paths containing parentheses in $path"
+        } finally {
+            if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+        }
+    }
+}
+
 # Windows PowerShell 5.1 does not stop automatically on a native exit code.
 function Invoke-CheckedNative {
     $executable = [string]$args[0]
@@ -1289,6 +1599,7 @@ function Invoke-CheckedNative {
             Write-Host "Configuring $platform with Windows SDK $version and MSVC $vc"
             & $executable @nativeArguments -C $cache
             $nativeExitCode = $LASTEXITCODE
+            if ($nativeExitCode -eq 0) { Protect-NinjaToolPaths $platform }
         } finally { Remove-Item -LiteralPath $cache -Force }
     } else {
         & $executable @nativeArguments
@@ -1427,9 +1738,9 @@ try {
 
     # Upstream derives version information from Git tags when metadata exists.
     $git = ''
+    $tools = Join-Path (Split-Path -Parent $repo) 'OpenHashTab-toolchain'
+    if ($tools -ieq $repo) { throw 'The toolchain directory cannot be the source directory.' }
     if ($standalone -or (Test-Path -LiteralPath (Join-Path $repo '.git'))) {
-        $tools = Join-Path (Split-Path -Parent $repo) 'OpenHashTab-toolchain'
-        if ($tools -ieq $repo) { throw 'The toolchain directory cannot be the source directory.' }
         $git = Ensure-Git $tools
     }
     if ($standalone) { Initialize-StandaloneSource $git $repo }
@@ -1439,34 +1750,6 @@ try {
     $vs = Ensure-ArchitectureDependencies $vs
     Write-Host "Visual Studio: $vs"
 
-    Step "Checking LLVM $script:LlvmVersion"
-    $llvmDir = $null
-    $standardLlvm = Join-Path $env:ProgramFiles 'LLVM\bin'
-    $llvmCandidates = @($standardLlvm)
-    $llvmCandidates += @(Find-ToolCandidates 'clang-cl.exe' | ForEach-Object { [IO.Path]::GetDirectoryName($_) })
-    foreach ($candidate in ($llvmCandidates | Select-Object -Unique)) {
-        $clang = Join-Path $candidate 'clang-cl.exe'
-        $lld = Join-Path $candidate 'lld-link.exe'
-        if ((Test-Path -LiteralPath $clang -PathType Leaf) -and (Test-Path -LiteralPath $lld -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $candidate 'llvm-rc.exe') -PathType Leaf)) {
-            if ((Probe-Version $clang) -match $script:LlvmVersionPattern -and (Probe-Version $lld) -match $script:LldVersionPattern) { $llvmDir = $candidate; break }
-        }
-    }
-    if (-not $llvmDir) {
-        Install-Package 'LLVM.LLVM' $script:LlvmVersion
-        $llvmDir = $standardLlvm
-    }
-    Add-ToolPath $llvmDir
-    foreach ($name in @('clang-cl.exe','lld-link.exe','llvm-rc.exe')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $llvmDir $name) -PathType Leaf)) { throw "Missing LLVM executable: $name in $llvmDir" }
-    }
-    $clangVersion = Capture (Join-Path $llvmDir 'clang-cl.exe') @('--version')
-    $lldVersion = Capture (Join-Path $llvmDir 'lld-link.exe') @('--version')
-    if ($clangVersion -notmatch $script:LlvmVersionPattern -or $lldVersion -notmatch $script:LldVersionPattern) { throw "LLVM $script:LlvmVersion is required by the local CI pin. Install that version side-by-side or make it available on PATH; existing installations are not forcibly replaced." }
-    Write-Host $clangVersion
-    Write-Host $lldVersion
-
-    $nasm = Resolve-Tool 'nasm.exe' 'NASM.NASM' "$env:ProgramFiles\NASM"
-    Run $nasm @('--version')
     $cmakeCandidates = @()
     $ninjaDirectories = @()
     foreach ($root in (@($vs) + @(Get-VisualStudioRoots -IncludePrerelease -IncludeIncomplete) | Select-Object -Unique)) {
@@ -1498,6 +1781,29 @@ try {
     if ($cmakeVersion -notmatch 'cmake version (\d+\.\d+\.\d+)') { throw 'Cannot determine CMake version.' }
     if ([version]$Matches[1] -lt $script:CMakeMinimum) { throw "CMake $script:CMakeMinimum or newer is required." }
     Write-Host $cmakeVersion
+
+    Step "Checking LLVM $script:LlvmVersion"
+    $llvmDir = $null
+    $standardLlvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+    $llvmCandidates = @($standardLlvm)
+    $llvmCandidates += @(Find-ToolCandidates 'clang-cl.exe' | ForEach-Object { [IO.Path]::GetDirectoryName($_) })
+    foreach ($candidate in ($llvmCandidates | Select-Object -Unique)) {
+        if (Test-LlvmBin $candidate) { $llvmDir = $candidate; break }
+    }
+    if (-not $llvmDir) { $llvmDir = Get-PortableLlvm $tools $cmake }
+    Add-ToolPath $llvmDir
+    foreach ($name in @('clang-cl.exe','lld-link.exe','llvm-rc.exe','llvm-readobj.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $llvmDir $name) -PathType Leaf)) { throw "Missing LLVM executable: $name in $llvmDir" }
+    }
+    $clangVersion = Capture (Join-Path $llvmDir 'clang-cl.exe') @('--version')
+    $lldVersion = Capture (Join-Path $llvmDir 'lld-link.exe') @('--version')
+    if ($clangVersion -notmatch $script:LlvmVersionPattern -or $lldVersion -notmatch $script:LldVersionPattern) { throw "LLVM $script:LlvmVersion is required by the local CI pin. Install that version side-by-side or make it available on PATH; existing installations are not forcibly replaced." }
+    Write-Host $clangVersion
+    Write-Host $lldVersion
+
+    $nasm = Resolve-Nasm $tools
+    Add-ToolPath (Split-Path -LiteralPath $nasm)
+    Run $nasm @('--version')
     Run $ninja @('--version')
 
     Step 'Checking .NET SDK and WiX'

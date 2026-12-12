@@ -82,8 +82,8 @@ Review the source and output paths, compilation and MSI targets, and installatio
 | Visual Studio Build Tools | Reuses a suitable Visual Studio 2022 or newer installation or installs the required build tools. |
 | MSVC and ATL | Detects and provisions the components required by the selected architectures. |
 | Windows SDK | Selects a compatible SDK by validating its actual headers and architecture-specific libraries. Resolves missing SDK components from the selected Visual Studio catalog when necessary. |
-| LLVM | Resolves the exact version from the upstream CI workflow and validates `clang-cl` and `lld-link` versions and the presence of `llvm-rc`. |
-| NASM | Reuses a working installation or installs `NASM.NASM` through WinGet. |
+| LLVM | Reuses the exact upstream CI version or extracts a verified portable kit with CMake. Checks `clang-cl`, `lld-link`, `llvm-rc` and `llvm-readobj`. |
+| NASM | Reuses a working executable or extracts the verified official Windows x64 ZIP. |
 | CMake | Reads the minimum required version from `CMakeLists.txt` and reuses a compatible installation, including those bundled with Visual Studio, or installs `Kitware.CMake` through WinGet. |
 | Ninja | Reuses a working executable, including those bundled with Visual Studio, or installs `Ninja-build.Ninja` through WinGet. |
 | .NET SDK | Reuses a suitable SDK or provisions one when necessary to install the required WiX version. |
@@ -186,9 +186,19 @@ Architecture selection always requires an interactive console.
 
 The first MinGit download uses the latest stable x64 ZIP and its SHA-256 from the official GitHub release. Later runs use the local executable without a release lookup. `-NoInstall` allows existing tools only. The cache is a sibling of the source directory. Git supplies revision metadata in a Git checkout. Local source archives without `.git` skip Git acquisition. Other prerequisites can still use WinGet.
 
+LLVM and NASM share the `OpenHashTab-toolchain/` directory beside the source. Compatible tools and extracted caches are reused first. When needed, CMake extracts selected Windows tools and Clang resources from the official LLVM x64 `.tar.xz` matching the upstream CI version. The first download can approach 1 GB. GitHub release metadata supplies its SHA-256.
+
+Upstream does not pin NASM. The script reads the x64 version and SHA-256 from the [Scoop Main manifest](https://github.com/ScoopInstaller/Main/blob/master/bucket/nasm.json) and accepts only the matching official [NASM](https://www.nasm.us/) ZIP. Scoop is never installed or executed. Both tools use the current process PATH. If verification fails, the script stops. You can also supply compatible tools on PATH.
+
+### Visual Studio setup without PowerShell x86
+
+When Windows PowerShell x86 is missing, the bootstrapper checks the required Visual C++ redistributables before an authorized Visual Studio installation or modification. It reads the selected instance's catalog. For a new installation, the signed Build Tools bootstrapper downloads a temporary runtime layout for its channel. This can transfer files even when the installed versions are sufficient.
+
+The selected components determine the runtime architectures. The x64 package can require x86 as a dependency. Each installed version is checked separately. Only missing or older runtimes are installed system-wide, using the Visual Studio cache or a verified Microsoft download. The script checks SHA-256, Microsoft Authenticode and the installed version. Both `-NoInstall` and `-NoVisualStudioChanges` disable this workaround. Other missing Windows components can still prevent setup.
+
 ### Windows path length
 
-Use a short checkout path without whitespace for the upstream NASM rules. Leave room for intermediate CMake files as well as MSI packages. Temporary folders use compact identifiers. Checked paths must stay below 260 characters for files and 248 for directories. External tools can create additional files.
+Use a short checkout path without whitespace for the upstream NASM rules. If a folder name contains parentheses, the adapter quotes affected paths in both `CMakeFiles/rules.ninja` and `build.ninja` after configuration. Rerun the bootstrapper in place to reuse an existing build tree. Leave room for intermediate CMake files as well as MSI packages. Temporary folders use compact identifiers. Checked paths must stay below 260 characters for files and 248 for directories. External tools can create additional files.
 
 ### Tool discovery and installer paths
 
@@ -289,7 +299,7 @@ These environments helped identify and address several edge cases involving depe
 **Known limitations:**
 
 - **Windows Server Core:** Not supported. This script relies on WinGet for automatic dependency provisioning, and Microsoft's own documentation explicitly states that WinGet cannot run on Windows Server Core (or Windows versions earlier than Windows 10 1809) due to hard reliances on `IsWow64Process2` and MSIX ([microsoft/winget-cli#readme](https://github.com/microsoft/winget-cli#readme)). Server Core support is tracked upstream as an open feature request ([microsoft/winget-cli#6027](https://github.com/microsoft/winget-cli/issues/6027)).
-- **Stripped-down ("Lite") Windows installations:** Environments missing the x86 version of Windows PowerShell 5.1 may fail during Visual Studio Installer execution, even on x64 systems. Automatically repairing missing or damaged operating system components is outside the scope of this script.
+- **Stripped-down Windows installations** can still fail if setup requires other missing components. See [Visual Studio setup without PowerShell x86](#visual-studio-setup-without-powershell-x86).
 - **Upstream changes:** The dynamic requirement parser and PowerShell 5.1 adapter depend on the supported structure of upstream build files. Incompatible changes require a bootstrapper update rather than being silently accepted.
 
 Further testing on different Windows installations and hardware configurations is welcome.

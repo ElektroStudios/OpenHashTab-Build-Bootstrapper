@@ -96,9 +96,18 @@ function Assert-WindowsFilePath([string] $FilePath, [switch] $Directory) {
     }
 }
 
+# The short key names the file only. Callers must verify the complete published digest.
+function Get-CompactCacheFile([string] $Directory, [string] $Digest, [string] $Suffix, [string] $Prefix = '') {
+    if ($Digest -notmatch '^(?:[a-f0-9]{40}|[a-f0-9]{64}|[a-f0-9]{128})$') { throw 'Invalid cache digest.' }
+    $short = [IO.Path]::Combine($Directory,($Prefix + $Digest.Substring(0,16) + $Suffix))
+    $old = [IO.Path]::Combine($Directory,($Prefix + $Digest + $Suffix))
+    if (-not [IO.File]::Exists($short) -and $old.Length -lt 260 -and [IO.File]::Exists($old)) { return $old }
+    return $short
+}
+
 function New-StagingPath([string] $Parent, [string] $Prefix) {
-    # Keep the entire GUID while reducing its filename representation to 22 characters.
-    $token = [Convert]::ToBase64String([guid]::NewGuid().ToByteArray()).TrimEnd('=').Replace('+','-').Replace('/','_')
+    # Keep a short random suffix and reject collisions before creating anything.
+    $token = [guid]::NewGuid().ToString('N').Substring(0,12)
     $candidate = [IO.Path]::Combine($Parent,($Prefix + $token))
     Assert-WindowsFilePath $candidate -Directory
     if (Test-Path -LiteralPath $candidate) { throw "Staging path already exists: $candidate" }
@@ -170,6 +179,7 @@ function Confirm-Build([string] $Repository, [bool] $StandaloneMode) {
     }
     Write-Host "Update        : $UpdateSource"
     Write-Host "Install       : $(-not $NoInstall)"
+    if (-not $NoInstall) { Write-Host 'Fallback    : Install missing tools via WinGet if portable sources are unavailable (includes WinGet setup if needed).' }
     return ((Read-MenuChoice 'Continue? [Y/N]' @('Y','N')) -ieq 'Y')
 }
 
@@ -506,9 +516,15 @@ function Receive-DownloadFile([string]$Uri,[string]$Path,[int]$TimeoutSec=900) {
     $curl = Get-DownloadCurl
     if ($curl) {
         Write-Host 'Download transport: curl.exe'
-        # A present, compatible curl failing is an actionable error, not a reason to redownload.
-        Invoke-CurlDownload $curl $Uri $Path
-    } else {
+        try { Invoke-CurlDownload $curl $Uri $Path }
+        catch {
+            if ($_.Exception.Message -notmatch '^curl\.exe download failed \(exit (5|6|7|16|18|22|28|52|55|56|92)\)\.$') { throw }
+            Write-Warning "$($_.Exception.Message) Trying another HTTPS transport."
+            if ([IO.File]::Exists($Path)) { [IO.File]::Delete($Path) }
+            $curl = $null
+        }
+    }
+    if (-not $curl) {
         $completed = $false
         if (Get-Command -Name Start-BitsTransfer -ErrorAction SilentlyContinue) {
             Write-Host 'Download transport: BITS (foreground)'
@@ -529,19 +545,9 @@ function Receive-DownloadFile([string]$Uri,[string]$Path,[int]$TimeoutSec=900) {
     if (-not [IO.File]::Exists($Path) -or (Get-Item -LiteralPath $Path -Force).Length -le 0) { throw 'Download did not produce a nonempty file.' }
 }
 
-function Ensure-WinGet {
-    $ProgressPreference = 'SilentlyContinue'
-    Refresh-Path
-    $winget = Find-WorkingWinGet
-    if ($winget) { return $winget }
-    if ($NoInstall) { throw 'WinGet is unavailable; installation disabled by -NoInstall.' }
-
-    Step 'Checking App Installer registration'
-    Register-ExistingAppInstaller
-    Refresh-Path
-    $winget = Find-WorkingWinGet
-    if ($winget) { return $winget }
-
+function Install-WinGetClient {
+    if ($NoInstall) { throw 'WinGet setup disabled by -NoInstall.' }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     if ([Environment]::OSVersion.Version.Build -lt 17763) {
         throw 'WinGet requires Windows 10 version 1809 (build 17763) or a newer supported Windows release.'
     }
@@ -574,6 +580,22 @@ function Ensure-WinGet {
     } catch {
         throw "WinGet bootstrap failed: $($_.Exception.Message). AppX deployment, PowerShell Gallery and GitHub release downloads must be available. See https://learn.microsoft.com/windows/package-manager/winget/ for supported setup methods."
     }
+}
+
+function Ensure-WinGet {
+    $ProgressPreference = 'SilentlyContinue'
+    Refresh-Path
+    $winget = Find-WorkingWinGet
+    if ($winget) { return $winget }
+    if ($NoInstall) { throw 'WinGet is unavailable; installation disabled by -NoInstall.' }
+
+    Step 'Checking App Installer registration'
+    Register-ExistingAppInstaller
+    Refresh-Path
+    $winget = Find-WorkingWinGet
+    if ($winget) { return $winget }
+
+    Install-WinGetClient
 
     Refresh-Path
     $winget = Find-WorkingWinGet
@@ -749,6 +771,26 @@ function Test-PortableTool([string] $Exe, [string] $VersionPattern) {
     return ((Capture $Exe @('--version')) -match $VersionPattern)
 }
 
+function Test-ToolUnavailable([Exception] $Failure) {
+    # Only availability failures may switch providers or start an installer.
+    while ($null -ne $Failure) {
+        if ($Failure -is [OperationCanceledException] -or $Failure -is [System.Management.Automation.PipelineStoppedException]) { return $false }
+        if ($Failure -is [Net.WebException]) {
+            return ($Failure.Status.ToString() -in @('NameResolutionFailure','ProxyNameResolutionFailure','ConnectFailure','ConnectionClosed','ProtocolError','Timeout','ReceiveFailure','SendFailure','KeepAliveFailure'))
+        }
+        if ($Failure -is [TimeoutException] -or $Failure -is [Net.Sockets.SocketException] -or
+            $Failure.GetType().Name -eq 'HttpResponseException' -or $Failure.Data['MissingReleaseAsset']) { return $true }
+        $Failure = $Failure.InnerException
+    }
+    return $false
+}
+
+function Stop-MissingAsset([string] $Name) {
+    $failure = [InvalidOperationException]::new("No compatible portable release for $Name.")
+    $failure.Data['MissingReleaseAsset'] = $true
+    throw $failure
+}
+
 function Get-PortableTool([string] $Root, [string] $Name, [string] $Repository,
                           [string] $AssetPattern, [string] $RelativeExe, [string] $VersionPattern) {
     $destination = Join-Path $Root $Name
@@ -761,8 +803,19 @@ function Get-PortableTool([string] $Root, [string] $Name, [string] $Repository,
     if ($NoInstall) { throw "$Name unavailable (-NoInstall)." }
     Step "Resolving portable $Name for Windows x64"
     $ProgressPreference = 'SilentlyContinue'
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -UseBasicParsing -TimeoutSec 60 -Headers @{ 'User-Agent' = 'Windows-Build-Bootstrapper' }
+    try { $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -UseBasicParsing -TimeoutSec 60 -Headers @{ 'User-Agent' = 'Windows-Build-Bootstrapper' } }
+    catch {
+        if ($Name -ne 'MinGit' -or -not (Test-ToolUnavailable $_.Exception)) { throw }
+        Write-Warning 'GitHub release API unavailable. Checking MinGit metadata from Scoop Main.'
+        $manifest = Invoke-RestMethod -Uri 'https://raw.githubusercontent.com/ScoopInstaller/Main/master/bucket/mingit.json' -UseBasicParsing -TimeoutSec 60
+        $entry = $manifest.architecture.'64bit'
+        if ($entry.url -cnotmatch '^https://github\.com/git-for-windows/git/releases/download/(v[0-9.]+windows\.[0-9]+)/(MinGit-[0-9.]+-64-bit\.zip)$') { throw 'Unexpected MinGit manifest URL.' }
+        $release = [pscustomobject]@{tag_name=$Matches[1];draft=$false;prerelease=$false;assets=@(
+            [pscustomobject]@{name=$Matches[2];browser_download_url=$entry.url;digest="sha256:$($entry.hash)"}
+        )}
+    }
     $assets = @($release.assets | Where-Object { $_.name -cmatch $AssetPattern })
+    if (-not $release.draft -and -not $release.prerelease -and $assets.Count -eq 0) { Stop-MissingAsset $Name }
     if ($release.draft -or $release.prerelease -or $assets.Count -ne 1) { throw "Expected one stable $Name x64 ZIP." }
     $asset = $assets[0]
     $tag = $release.tag_name
@@ -774,7 +827,7 @@ function Get-PortableTool([string] $Root, [string] $Name, [string] $Repository,
     $hash = $Matches[1]
     $downloads = Join-Path $Root 'downloads'
     Assert-PortableDirectory $downloads
-    $archive = Join-Path $downloads "$Name-$hash.zip"
+    $archive = Get-CompactCacheFile $downloads $hash '.zip' "$Name-"
     Assert-WindowsFilePath $archive
     [void][IO.Directory]::CreateDirectory($downloads)
     if (-not (Test-Path -LiteralPath $archive)) {
@@ -820,7 +873,14 @@ function Find-Git {
 function Ensure-Git([string] $Root) {
     $exe = Find-Git
     if (-not $exe) {
-        $exe = Get-PortableTool $Root 'MinGit' 'git-for-windows/git' '^MinGit-[0-9]+(?:\.[0-9]+)+-64-bit\.zip$' 'cmd/git.exe' '^git version \d+\.'
+        try { $exe = Get-PortableTool $Root 'MinGit' 'git-for-windows/git' '^MinGit-[0-9]+(?:\.[0-9]+)+-64-bit\.zip$' 'cmd/git.exe' '^git version \d+\.' }
+        catch {
+            if ($NoInstall -or -not (Test-ToolUnavailable $_.Exception)) { throw }
+            Write-Warning $_.Exception.Message
+            Install-Package 'Git.Git'
+            $exe = Find-Git
+            if (-not $exe) { throw 'Git unavailable after WinGet installation.' }
+        }
     }
     # Expose Git to subprocesses only. The outer finally restores PATH.
     $env:Path = [IO.Path]::GetDirectoryName($exe) + [IO.Path]::PathSeparator + $env:Path
@@ -889,6 +949,7 @@ function Get-PortableLlvm([string] $Root,[string] $CMake) {
     $name = "$folder.tar.xz"
     $release = Invoke-RestMethod -Uri "https://api.github.com/repos/llvm/llvm-project/releases/tags/$tag" -UseBasicParsing -TimeoutSec 60 -Headers @{'User-Agent'='OpenHashTab-Build-Bootstrapper'}
     $assets = @($release.assets | Where-Object { $_.name -ceq $name })
+    if ($release.tag_name -ceq $tag -and -not $release.draft -and -not $release.prerelease -and $assets.Count -eq 0) { Stop-MissingAsset 'LLVM' }
     if ($release.tag_name -cne $tag -or $release.draft -or $release.prerelease -or $assets.Count -ne 1 -or
         -not $assets[0].PSObject.Properties['digest'] -or $assets[0].digest -notmatch '^sha256:[a-f0-9]{64}$') {
         throw "No unambiguous SHA-256 verified Windows x64 LLVM archive for $tag."
@@ -1546,7 +1607,7 @@ function Protect-NinjaToolPaths([string] $Platform) {
             return $result
         })
         if ($updated -ceq $original) { continue }
-        $temp = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+        $temp = Join-Path ([IO.Path]::GetDirectoryName($path)) ('.n-' + [guid]::NewGuid().ToString('N').Substring(0,12) + '.tmp')
         try {
             [IO.File]::WriteAllText($temp,$updated,$utf8)
             [IO.File]::Replace($temp,$path,[System.Management.Automation.Language.NullString]::Value)
@@ -1722,7 +1783,7 @@ try {
         $leaf = "OpenHashTab_Machine_$platform.msi"
         if ($standalone) {
             # Include the longest temporary path, including the ready directory.
-            Assert-WindowsFilePath "$installerRoot\.staging-$('x' * 22)\ready\$leaf"
+            Assert-WindowsFilePath "$installerRoot\.staging-$('x' * 12)\ready\$leaf"
         } else { Assert-WindowsFilePath "$installerRoot\$leaf" }
     }
     if ($standalone -and (Test-Path -LiteralPath $repo)) { Assert-OpenHashTabSource $repo }
@@ -1790,7 +1851,18 @@ try {
     foreach ($candidate in ($llvmCandidates | Select-Object -Unique)) {
         if (Test-LlvmBin $candidate) { $llvmDir = $candidate; break }
     }
-    if (-not $llvmDir) { $llvmDir = Get-PortableLlvm $tools $cmake }
+    if (-not $llvmDir) {
+        try { $llvmDir = Get-PortableLlvm $tools $cmake }
+        catch {
+            if ($NoInstall -or -not (Test-ToolUnavailable $_.Exception)) { throw }
+            Write-Warning $_.Exception.Message
+            Install-Package 'LLVM.LLVM' $script:LlvmVersion
+            foreach ($candidate in (@($standardLlvm) + @(Find-ToolCandidates 'clang-cl.exe' | ForEach-Object { [IO.Path]::GetDirectoryName($_) }))) {
+                if (Test-LlvmBin $candidate) { $llvmDir = $candidate; break }
+            }
+            if (-not $llvmDir) { throw "Required LLVM $script:LlvmVersion unavailable after WinGet installation." }
+        }
+    }
     Add-ToolPath $llvmDir
     foreach ($name in @('clang-cl.exe','lld-link.exe','llvm-rc.exe','llvm-readobj.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $llvmDir $name) -PathType Leaf)) { throw "Missing LLVM executable: $name in $llvmDir" }
@@ -1801,7 +1873,17 @@ try {
     Write-Host $clangVersion
     Write-Host $lldVersion
 
-    $nasm = Resolve-Nasm $tools
+    try { $nasm = Resolve-Nasm $tools }
+    catch {
+        if ($NoInstall -or -not (Test-ToolUnavailable $_.Exception)) { throw }
+        Write-Warning $_.Exception.Message
+        Install-Package 'NASM.NASM'
+        $nasm = $null
+        foreach ($candidate in (@(Find-ToolCandidates 'nasm.exe') + @((Join-Path $env:ProgramFiles 'NASM/nasm.exe'),(Join-Path $env:LOCALAPPDATA 'bin/NASM/nasm.exe')))) {
+            if ([IO.File]::Exists($candidate) -and (Probe-Version $candidate) -match '^NASM version \d+\.\d+') { $nasm = $candidate; break }
+        }
+        if (-not $nasm) { throw 'NASM unavailable after WinGet installation.' }
+    }
     Add-ToolPath (Split-Path -LiteralPath $nasm)
     Run $nasm @('--version')
     Run $ninja @('--version')

@@ -10,6 +10,16 @@ You can download and run the script on its own: it automatically clones the offi
 
 It complements the official [`build_all.ps1`](https://github.com/namazso/OpenHashTab/blob/master/build_all.ps1) and builds upon the PowerShell build script originally submitted in [PR #283](https://github.com/namazso/OpenHashTab/pull/283).
 
+## Dependency recovery
+
+Public file transfers can switch from `curl.exe` to foreground BITS and then `Invoke-WebRequest` on recoverable network or HTTP errors. Cancellation and failed integrity checks do not authorize installation.
+
+Reuse working Git or cached MinGit first. If the GitHub API is unavailable, read MinGit metadata from Scoop Main and verify the official GitHub archive. If portable acquisition is unavailable, install Git for Windows via WinGet.
+
+If portable LLVM or NASM is unavailable, use WinGet and recheck the tools. LLVM must still match the exact upstream CI version.
+
+When a package requires WinGet, the script checks the client, tries to register App Installer, then uses `Microsoft.WinGet.Client` to install or repair WinGet and verifies it again. This may install the NuGet provider and the module from PowerShell Gallery for the current user. `-NoInstall` blocks these changes. Windows policies or missing AppX components can prevent setup.
+
 ## Motivation
 
 I simply wanted to build OpenHashTab from the latest commits without having to wait for another official release, as it had been over a year since the previous one at the time of publication.
@@ -184,7 +194,7 @@ Architecture selection always requires an interactive console.
 
 ### Portable dependencies
 
-The first MinGit download uses the latest stable x64 ZIP and its SHA-256 from the official GitHub release. Later runs use the local executable without a release lookup. `-NoInstall` allows existing tools only. The cache is a sibling of the source directory. Git supplies revision metadata in a Git checkout. Local source archives without `.git` skip Git acquisition. Other prerequisites can still use WinGet.
+The first MinGit download uses the latest stable x64 ZIP and verifies its SHA-256 using the official GitHub release or Scoop Main metadata. Later runs use the local executable without a release lookup. `-NoInstall` allows existing tools only. The cache is a sibling of the source directory. Git supplies revision metadata in a Git checkout. Local source archives without `.git` skip Git acquisition. Other prerequisites can still use WinGet.
 
 LLVM and NASM share the `OpenHashTab-toolchain/` directory beside the source. Compatible tools and extracted caches are reused first. When needed, CMake extracts selected Windows tools and Clang resources from the official LLVM x64 `.tar.xz` matching the upstream CI version. The first download can approach 1 GB. GitHub release metadata supplies its SHA-256.
 
@@ -197,6 +207,8 @@ When Windows PowerShell x86 is missing, the bootstrapper checks the required Vis
 The selected components determine the runtime architectures. The x64 package can require x86 as a dependency. Each installed version is checked separately. Only missing or older runtimes are installed system-wide, using the Visual Studio cache or a verified Microsoft download. The script checks SHA-256, Microsoft Authenticode and the installed version. Both `-NoInstall` and `-NoVisualStudioChanges` disable this workaround. Other missing Windows components can still prevent setup.
 
 ### Windows path length
+
+New cache names for MinGit archives use 16 hexadecimal digits of the digest. The bootstrapper checks the full digest and can reuse existing files with longer names.
 
 Use a short checkout path without whitespace for the upstream NASM rules. If a folder name contains parentheses, the adapter quotes affected paths in both `CMakeFiles/rules.ninja` and `build.ninja` after configuration. Rerun the bootstrapper in place to reuse an existing build tree. Leave room for intermediate CMake files as well as MSI packages. Temporary folders use compact identifiers. Checked paths must stay below 260 characters for files and 248 for directories. External tools can create additional files.
 

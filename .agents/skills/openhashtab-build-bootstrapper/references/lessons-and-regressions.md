@@ -12,4 +12,8 @@ These safeguards are derived from the supplied script and README. Some represent
 
 ## Windows path regression checks
 
-Shorten the temporary installer directory and check the selected MSI paths before provisioning. Keep the upstream installer directory for in-tree builds. Use a short checkout path without whitespace for the upstream NASM rules. Leave room for intermediate CMake files as well as MSI packages. Exercise `tests/Test-Layout.ps1` at the 259/260 file and 247/248 directory boundaries. Keep staging under the selected parent and preserve the complete random GUID in its compact representation.
+Shorten the temporary installer directory and check the selected MSI paths before provisioning. Keep the upstream installer directory for in-tree builds. Use a short checkout path without whitespace for the upstream NASM rules. Leave room for intermediate CMake files as well as MSI packages. Exercise `tests/Test-Layout.ps1` at the 259/260 file and 247/248 directory boundaries. Keep staging under the selected parent and use a 12-digit random hexadecimal suffix with collision checks.
+
+## Compact paths and cache reuse
+
+New cache names for MinGit archives use 16 hexadecimal digits of the digest. The bootstrapper checks the full digest and can reuse existing files with longer names. Run `tests/Test-Layout.ps1` for legacy cache reuse and path limits. 

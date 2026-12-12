@@ -45,7 +45,7 @@ GCC/Binutils/WinLibs/UPX are not used in this MSVC/LLVM pipeline. Do not add a W
 
 ## Portable dependency regression checks
 
-Reuse an existing Git executable or a validated MinGit cache. Download the official Git for Windows x64 MinGit ZIP only when needed. Require the GitHub release SHA-256 before extraction and restore the process PATH on exit. Keep Git available for version metadata in Git checkouts. Skip it for local source archives. Retain WinGet for other prerequisites. Run `tests/Test-PortableGit.ps1` offline.
+Reuse an existing Git executable or a validated MinGit cache. Download the official Git for Windows x64 MinGit ZIP only when needed. Require the full release or Scoop Main SHA-256 before extraction and restore the process PATH on exit. Keep Git available for version metadata in Git checkouts. Skip it for local source archives. Retain WinGet for other prerequisites. Run `tests/Test-PortableGit.ps1` offline.
 
 ## Portable LLVM and NASM
 

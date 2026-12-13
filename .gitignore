@@ -13,3 +13,7 @@ release*notes.md
 # Portable Git for standalone builds
 /src/OpenHashTab-toolchain/
 /OpenHashTab-toolchain/
+
+# Private checkout before validation and publication
+/src/.clone-*/
+/.clone-*/

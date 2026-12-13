@@ -69,6 +69,6 @@ try {
     $signature = $source.IndexOf('Get-AuthenticodeSignature -LiteralPath $bootstrapper')
     $launch = $source.IndexOf('Run-VsInstaller $bootstrapper')
     if ($download -lt 0 -or $signature -le $download -or $launch -le $signature) { throw 'Unexpected Build Tools verification order' }
-    if ([IO.Directory]::GetFiles($dir,'download-*.part').Length) { throw 'Staging file left behind' }
+    if ([IO.Directory]::GetFiles($dir,'.dl-*.part').Length) { throw 'Staging file left behind' }
     Write-Host 'PASS: download selection, failure, cancellation, cleanup and local progress'
 } finally { Remove-Item -LiteralPath $dir -Recurse -Force }

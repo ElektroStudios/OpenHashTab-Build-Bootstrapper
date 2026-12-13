@@ -36,7 +36,7 @@ try {
     $fail = $false
     Publish-Installers $repo $true
     $first = @(Get-ChildItem -LiteralPath $root -Force)
-    if ($first.Count -ne 1 -or $first[0].Name -notmatch '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d-\d{3}$') { throw 'Unexpected folder' }
+    if ($first.Count -ne 1 -or $first[0].Name -notmatch '^\d{4}∕\d{2}∕\d{2} \d{2}∶\d{2}∶\d{2}$') { throw 'Unexpected folder' }
     $files = @(Get-ChildItem -LiteralPath $first[0].FullName -Force)
     if ($files.Count -ne 2 -or $files.Name -notcontains 'OpenHashTab_User_x64.msi' -or
         $files.Name -notcontains 'OpenHashTab_Machine_x64.msi') { throw 'Unexpected MSI set' }

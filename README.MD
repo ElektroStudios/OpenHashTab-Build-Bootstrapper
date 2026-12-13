@@ -69,7 +69,7 @@ The script always resolves the source location relative to its own directory, re
 
 ### Interactive build configuration
 
-Type the option number and press **Enter**. You can edit your choice before submitting it. Empty or invalid input repeats the prompt. Enter **0** to exit.
+The script checks workspace paths before target selection. Type the option number and press **Enter**. Enter **0** to exit. Confirm with **Y** or **N** followed by **Enter**. Empty or invalid input repeats the prompt.
 
 Review the source and output paths, compilation and MSI targets, and installation settings. At `Continue? [Y/N]`, type **Y** to proceed or **N** to cancel and press **Enter**. Blank or invalid input repeats the prompt. Cancellation exits immediately before cloning, updating, installing or building.
 
@@ -192,6 +192,12 @@ Architecture selection always requires an interactive console.
 
 ## Usage
 
+### Windows output folders
+
+Each new run under `-build` uses local time, for example `2026∕12∕13 00∶59∶43`. The division slash (U+2215) and ratio sign (U+2236) are part of a single folder name. If that name already exists, the next run uses `2026∕12∕13 00∶59∶43 (2)`. Earlier builds stay intact.
+
+Inside an OpenHashTab checkout, the upstream script still publishes installers directly to `build/installer/`.
+
 ### Portable dependencies
 
 The first MinGit download uses the latest stable x64 ZIP and verifies its SHA-256 using the official GitHub release or Scoop Main metadata. Later runs use the local executable without a release lookup. `-NoInstall` allows existing tools only. The cache is a sibling of the source directory. Git supplies revision metadata in a Git checkout. Local source archives without `.git` skip Git acquisition. Other prerequisites can still use WinGet.
@@ -249,7 +255,7 @@ OpenHashTab-Build-Bootstrapper/src/
 │   ├── CMakeLists.txt
 │   └── build/
 └── OpenHashTab-build/
-    └── yyyy-MM-dd_HH-mm-ss-fff/
+    └── 2026∕12∕13 00∶59∶43/
         ├── OpenHashTab_User_x64.msi
         └── OpenHashTab_Machine_x64.msi
 ```

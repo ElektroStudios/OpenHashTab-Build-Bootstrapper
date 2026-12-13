@@ -73,12 +73,15 @@ param(
     [switch] $UpdateSource
 )
 
+$script:CurrentBuildStep = 'Initial checks'
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 # Native exit codes are checked explicitly; avoid double handling under PS 7.
 $PSNativeCommandUseErrorActionPreference = $false
 $exitCode = 1
 $skipPause = $false
+$cacheLock = $null
+$sourceLock = $null
 $originalPath = $env:Path
 $originalInclude = [Environment]::GetEnvironmentVariable('INCLUDE', 'Process')
 $originalVcTools = [Environment]::GetEnvironmentVariable('OPENHASHTAB_VCTOOLS', 'Process')
@@ -92,7 +95,7 @@ function Assert-WindowsFilePath([string] $FilePath, [switch] $Directory) {
     $parentLength = [Math]::Max($FilePath.LastIndexOf('/'),$FilePath.LastIndexOf('\'))
     if ($Directory) { $parentLength = $FilePath.TrimEnd([char[]]'\/').Length }
     if ($FilePath.Length -ge 260 -or $parentLength -ge 248) {
-        throw "Windows path too long for legacy tools ($($FilePath.Length) characters, directory $parentLength). Use a shorter workspace. Path: $FilePath"
+        throw "Windows path too long for legacy tools ($($FilePath.Length.ToString('N0')) characters, directory $($parentLength.ToString('N0'))). Use a shorter workspace. Path: $FilePath"
     }
 }
 
@@ -105,13 +108,134 @@ function Get-CompactCacheFile([string] $Directory, [string] $Digest, [string] $S
     return $short
 }
 
-function New-StagingPath([string] $Parent, [string] $Prefix) {
+function New-StagingPath(
+    [string] $Parent,
+    [ValidatePattern('^\.[a-z]+(?:-[a-z]+)*-$|^\.f$')][string] $Prefix,
+    [ValidateRange(8,12)][int] $TokenLength = 12
+) {
     # Keep a short random suffix and reject collisions before creating anything.
-    $token = [guid]::NewGuid().ToString('N').Substring(0,12)
+    $token = [guid]::NewGuid().ToString('N').Substring(0,$TokenLength)
     $candidate = [IO.Path]::Combine($Parent,($Prefix + $token))
     Assert-WindowsFilePath $candidate -Directory
     if (Test-Path -LiteralPath $candidate) { throw "Staging path already exists: $candidate" }
     return $candidate
+}
+
+function New-DownloadStagingPath([string]$FinalPath) {
+    # Keep the digest in the verified cache filename, not in the temporary name.
+    # Windows curl can misreport long output paths as 'bad output glob' (exit 3).
+    if ($FinalPath.Length -ge 260) { throw 'Download cache path is too long for legacy Windows tools. Use a shorter toolchain path; existing cache files are preserved.' }
+    $directory = [IO.Path]::GetDirectoryName($FinalPath)
+    if ([string]::IsNullOrWhiteSpace($directory)) { throw 'Expected an absolute download cache path.' }
+    $temporary = [IO.Path]::Combine($directory,('.dl-' + [Guid]::NewGuid().ToString('N').Substring(0,12) + '.part'))
+    if ($temporary.Length -ge 260) { throw 'Download staging path is too long. Use a shorter toolchain path.' }
+    if ([IO.File]::Exists($temporary) -or [IO.Directory]::Exists($temporary)) { throw 'Download staging path already exists; preserved.' }
+    $temporary
+}
+
+# Only pass private paths created by this run. Never descend into links or junctions.
+function Remove-OwnedTree([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $pending = [Collections.Generic.Stack[string]]::new()
+    $directories = [Collections.Generic.Stack[string]]::new()
+    $pending.Push($Path)
+    while ($pending.Count) {
+        $current = $pending.Pop()
+        $attributes = [IO.File]::GetAttributes($current)
+        $directory = $attributes -band [IO.FileAttributes]::Directory
+        if ($attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if ($directory) { [IO.Directory]::Delete($current,$false) }
+            else { [IO.File]::Delete($current) }
+            continue
+        }
+        if ($attributes -band [IO.FileAttributes]::ReadOnly) {
+            [IO.File]::SetAttributes($current,($attributes -band (-bnot [IO.FileAttributes]::ReadOnly)))
+        }
+        if ($directory) {
+            $directories.Push($current)
+            foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($current)) { $pending.Push($child) }
+        } else { [IO.File]::Delete($current) }
+    }
+    while ($directories.Count) { [IO.Directory]::Delete($directories.Pop(),$false) }
+}
+
+function Clear-BuildTemporaryPath([string] $Path) {
+    if (-not $Path) { return }
+    try { Remove-OwnedTree $Path }
+    catch { Write-Warning "Could not remove temporary path '$Path'. $($_.Exception.Message)" }
+}
+
+function Acquire-Lock([string] $Path) {
+    if (Test-Path -LiteralPath $Path) { if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unsafe lock file: $Path" } }
+    try { return [IO.File]::Open($Path,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
+    catch { throw "Could not acquire exclusive lock: $Path. Another build may be running. $($_.Exception.Message)" }
+}
+
+function Get-SourceLock([string] $Source, [string] $Project) {
+    $directory = Join-Path $env:LOCALAPPDATA "$Project\locks"
+    Assert-PortableDirectory $directory
+    [void][IO.Directory]::CreateDirectory($directory)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($Source.TrimEnd('\').ToUpperInvariant())
+        $key = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','')
+    } finally { $sha.Dispose() }
+    return Acquire-Lock (Join-Path $directory "$key.lock")
+}
+
+function Update-StandaloneCheckout([string] $Git, [string] $Directory, [string] $Branch) {
+    if (Capture $Git @('-C',$Directory,'status','--porcelain','--untracked-files=normal')) {
+        throw "Cannot update a checkout with local changes. Commit or move them first. Source: $Directory"
+    }
+    Step 'Updating the official checkout'
+    Run $Git @('-C',$Directory,'fetch','--tags','origin',$Branch)
+    Run $Git @('-C',$Directory,'merge-base','--is-ancestor','HEAD','FETCH_HEAD')
+    Run $Git @('-C',$Directory,'merge','--ff-only','FETCH_HEAD')
+    Run $Git @('-C',$Directory,'submodule','update','--init','--recursive')
+}
+
+function New-StandaloneCheckout([string] $Git, [string] $Destination, [string] $Url, [string] $Branch, [scriptblock] $Validate) {
+    Step "Cloning official sources ($Branch)"
+    $stage = New-StagingPath ([IO.Path]::GetDirectoryName($Destination)) '.clone-'
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+    try {
+        Run $Git @('clone','--branch',$Branch,'--recurse-submodules','--',$Url,$stage)
+        & $Validate $Git $stage
+        [IO.Directory]::Move($stage,$Destination)
+        $stage = ''
+    } finally { Clear-BuildTemporaryPath $stage }
+}
+
+# Local publication time. Division slash (U+2215) and ratio sign (U+2236) are literal filename characters.
+function Get-BuildOutputPath([string] $Root, [datetime] $Time = [datetime]::Now) {
+    $label = $Time.ToString('yyyy∕MM∕dd HH∶mm∶ss', [Globalization.CultureInfo]::InvariantCulture)
+    $path = Join-Path $Root $label
+    $index = 1
+    while (Test-Path -LiteralPath $path) {
+        $index++
+        $path = Join-Path $Root ('{0} ({1})' -f $label,$index)
+    }
+    return $path
+}
+
+function Write-BuildFailure([System.Management.Automation.ErrorRecord] $Failure) {
+    Write-Host "`n[ERROR] [$script:CurrentBuildStep] $($Failure.Exception.Message)" -ForegroundColor Red
+    if ($Failure.ScriptStackTrace) { Write-Host $Failure.ScriptStackTrace -ForegroundColor DarkGray }
+}
+
+function Wait-BuildExit([bool] $Skip) {
+    if ($Skip -or [Console]::IsInputRedirected) { return }
+    try { [void](Read-Host 'Press Enter to exit') }
+    catch { Write-Verbose 'Interactive pause unavailable.' }
+}
+
+function Read-BuildSelection([string[]] $Options) {
+    Write-Host "`nSelect build target:`n" -ForegroundColor Cyan
+    for ($i = 0; $i -lt $Options.Count; $i++) {
+        Write-Host ('  [{0}] {1}' -f ($i + 1),$Options[$i])
+    }
+    Write-Host "`n  [0] Exit`n"
+    return (Read-MenuChoice "Select an option [0-$($Options.Count)]" ([string[]](0..$Options.Count)))
 }
 
 function Read-MenuChoice([string] $Prompt, [string[]] $Allowed) {
@@ -129,6 +253,7 @@ function Read-MenuChoice([string] $Prompt, [string[]] $Allowed) {
 }
 
 function Step([string] $Message) {
+    $script:CurrentBuildStep = $Message
     # The prompt already printed the separator before the next stage.
     if (-not (Get-Variable -Name MenuGapWritten -Scope Script -ValueOnly -ErrorAction Ignore)) { Write-Host '' }
     $script:MenuGapWritten = $false
@@ -137,13 +262,7 @@ function Step([string] $Message) {
 
 function Select-BuildPlatforms {
     if ([Console]::IsInputRedirected) { throw 'An interactive console is required for architecture selection.' }
-    Step 'OpenHashTab - Build architecture'
-    Write-Host 'Official x64 and ARM64 installers also require the x86 support DLL.'
-    Write-Host 'Only the requested installer architectures will be packaged.'
-    Write-Host 'Missing prerequisites may be installed unless -NoInstall is specified.'
-    Write-Host 'If no local source checkout is present, the official master branch will be cloned.'
-    Write-Host "`n  [1] x64`n  [2] x86`n  [3] ARM64`n  [4] x64 + x86`n  [5] All architectures`n`n  [0] Exit`n"
-    switch (Read-MenuChoice 'Select an option [0-5]' ([string[]](0..5))) {
+    switch (Read-BuildSelection @('x64','x86','ARM64','x64 + x86','All architectures')) {
         '0' { return }
         '1' { return @('x64') }
         '2' { return @('x86') }
@@ -169,9 +288,11 @@ function Confirm-Build([string] $Repository, [bool] $StandaloneMode) {
     $instance = if ($VisualStudioPath) { $VisualStudioPath } else { 'Automatic selection' }
     Write-Host "Source        : $Repository"
     Write-Host "Source mode   : $mode"
+    Write-Host "Toolchain     : $(Join-Path (Split-Path -Parent $Repository) 'OpenHashTab-toolchain')"
     Write-Host "Output        : $(Get-InstallerRoot $Repository $StandaloneMode)"
     Write-Host "Build targets : $($script:BuildPlatforms -join ', ')"
     Write-Host "MSI targets   : $($script:InstallerPlatforms -join ', ')"
+    if ($script:InstallerPlatforms -contains 'x64' -or $script:InstallerPlatforms -contains 'ARM64') { Write-Host 'Official x64 and ARM64 installers also require the x86 support DLL.' }
     Write-Host "Visual Studio : $instance"
     Write-Host "VS changes    : $(-not ($NoInstall -or $NoVisualStudioChanges))"
     if (-not ($NoInstall -or $NoVisualStudioChanges) -and (Test-MissingX86PowerShell)) {
@@ -179,7 +300,7 @@ function Confirm-Build([string] $Repository, [bool] $StandaloneMode) {
     }
     Write-Host "Update        : $UpdateSource"
     Write-Host "Install       : $(-not $NoInstall)"
-    if (-not $NoInstall) { Write-Host 'Fallback    : Install missing tools via WinGet if portable sources are unavailable (includes WinGet setup if needed).' }
+    if (-not $NoInstall) { Write-Host 'Fallback      : WinGet if portable tools are unavailable (includes WinGet setup if needed).' }
     return ((Read-MenuChoice 'Continue? [Y/N]' @('Y','N')) -ieq 'Y')
 }
 
@@ -260,13 +381,15 @@ function Read-RepositoryRequirements([string] $RepositoryPath) {
     foreach ($id in $script:RequiredWixExtensions) { Write-Host "WiX extension: $id/$($script:WixExtensions[$id])" }
 }
 
-function Run([string] $Exe, [string[]] $Arguments = @(), [int[]] $Accepted = @(0)) {
-    Write-Host "> $Exe $($Arguments -join ' ')" -ForegroundColor DarkGray
-    & $Exe @Arguments | Out-Host
-    $code = $LASTEXITCODE
-    if ($Accepted -notcontains $code) {
-        throw "$Exe failed with exit code $code (0x$('{0:X8}' -f $code))."
-    }
+function Run([string] $Exe, [string[]] $Arguments, [int[]] $Accepted = @(0)) {
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Executable not found: $Exe" }
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $Exe @Arguments | Out-Host
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previous }
+    if ($Accepted -notcontains $code) { throw "Command failed ($code): $Exe $($Arguments -join ' ')" }
 }
 
 # Use only the official public NuGet feed for build-tool provisioning.
@@ -328,11 +451,16 @@ function Run-NuGetProvisioning {
     }
 }
 
-function Capture([string] $Exe, [string[]] $Arguments = @()) {
-    $output = & $Exe @Arguments
-    $code = $LASTEXITCODE
-    if ($code -ne 0) { throw "$Exe failed with exit code $code." }
-    return ($output -join "`n")
+function Capture([string] $Exe, [string[]] $Arguments, [int[]] $Accepted = @(0)) {
+    if (-not (Test-Path -LiteralPath $Exe -PathType Leaf)) { throw "Executable not found: $Exe" }
+    $previous = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = @(& $Exe @Arguments 2>$null)
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previous }
+    if ($Accepted -notcontains $code) { throw "Command failed ($code): $Exe $($Arguments -join ' ')" }
+    return ($output -join "`n").Trim()
 }
 
 # WiX 6 returns 2 from extension list when no matching extensions exist.
@@ -382,7 +510,7 @@ function Add-ToolPath([string] $Directory) {
     $env:Path = (@($Directory) + $entries) -join ';'
 }
 
-function Refresh-Path {
+function Refresh-FallbackPath {
     $entries = @($env:Path -split ';') + @([Environment]::GetEnvironmentVariable('Path','Machine') -split ';') + @([Environment]::GetEnvironmentVariable('Path','User') -split ';')
     $env:Path = (($entries | Where-Object { $_ } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } | Select-Object -Unique) -join ';')
 }
@@ -398,7 +526,7 @@ function Find-WorkingWinGet {
         if (Test-Path -LiteralPath $aliasPath -PathType Leaf) { $candidates += $aliasPath }
     }
     foreach ($candidate in ($candidates | Where-Object { $_ } | Select-Object -Unique)) {
-        $version = Probe-Version $candidate
+        try { $version = & $candidate --version 2>$null; if ($LASTEXITCODE -ne 0) { continue } } catch { continue }
         if ($version -match '(?m)^v?\d+\.\d+') { return $candidate }
     }
     return $null
@@ -584,24 +712,24 @@ function Install-WinGetClient {
 
 function Ensure-WinGet {
     $ProgressPreference = 'SilentlyContinue'
-    Refresh-Path
+    Refresh-FallbackPath
     $winget = Find-WorkingWinGet
     if ($winget) { return $winget }
     if ($NoInstall) { throw 'WinGet is unavailable; installation disabled by -NoInstall.' }
 
     Step 'Checking App Installer registration'
     Register-ExistingAppInstaller
-    Refresh-Path
+    Refresh-FallbackPath
     $winget = Find-WorkingWinGet
     if ($winget) { return $winget }
 
     Install-WinGetClient
 
-    Refresh-Path
+    Refresh-FallbackPath
     $winget = Find-WorkingWinGet
     if (-not $winget) {
         Register-ExistingAppInstaller
-        Refresh-Path
+        Refresh-FallbackPath
         $winget = Find-WorkingWinGet
     }
     if (-not $winget) {
@@ -611,11 +739,12 @@ function Ensure-WinGet {
     return $winget
 }
 
-function Install-Package([string] $Id, [string] $Version = '') {
+function Install-FallbackPackage([string] $Id, [string] $Version = '', [switch] $AutoArchitecture) {
     if ($NoInstall) { throw "Missing prerequisite: $Id. Installation disabled by -NoInstall." }
     $winget = Ensure-WinGet
     Step "Installing $Id"
-    $arguments = @('install','--id',$Id,'--exact','--source','winget','--architecture','x64','--silent','--disable-interactivity','--accept-package-agreements','--accept-source-agreements')
+    $arguments = @('install','--id',$Id,'--exact','--source','winget','--silent','--disable-interactivity','--accept-package-agreements','--accept-source-agreements')
+    if (-not $AutoArchitecture) { $arguments += @('--architecture','x64') }
     if ($Version) { $arguments += @('--version',$Version) }
     # Never force an upgrade or downgrade of a developer's existing tools.
     $arguments += '--no-upgrade'
@@ -635,14 +764,14 @@ function Install-Package([string] $Id, [string] $Version = '') {
     } finally {
         [Console]::OutputEncoding = $previousEncoding
     }
-    Refresh-Path
+    Refresh-FallbackPath
 }
 
 function Resolve-Tool([string] $Name, [string] $Package, [string] $PreferredDirectory) {
     if (Test-Path -LiteralPath (Join-Path $PreferredDirectory $Name) -PathType Leaf) {
         Add-ToolPath $PreferredDirectory
     }
-    if (-not (Find-Exe $Name)) { Install-Package $Package }
+    if (-not (Find-Exe $Name)) { Install-FallbackPackage $Package }
     if (Test-Path -LiteralPath (Join-Path $PreferredDirectory $Name) -PathType Leaf) {
         Add-ToolPath $PreferredDirectory
     }
@@ -831,7 +960,7 @@ function Get-PortableTool([string] $Root, [string] $Name, [string] $Repository,
     Assert-WindowsFilePath $archive
     [void][IO.Directory]::CreateDirectory($downloads)
     if (-not (Test-Path -LiteralPath $archive)) {
-        $partial = (New-StagingPath $downloads '.dl-') + '.part'
+        $partial = New-DownloadStagingPath $archive
         try {
             Write-Host "Downloading: $url"
             Receive-DownloadFile -Uri $url -Path $partial
@@ -850,7 +979,7 @@ function Get-PortableTool([string] $Root, [string] $Name, [string] $Repository,
         if (-not (Test-PortableTool (Join-Path $stage $RelativeExe) $VersionPattern)) { throw "Invalid portable $Name executable." }
         [IO.Directory]::Move($stage,$destination)
     } finally {
-        if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) }
+        Clear-BuildTemporaryPath $stage
     }
     if (-not (Test-PortableTool $exe $VersionPattern)) { throw "$Name failed validation at $exe" }
     return $exe
@@ -877,7 +1006,7 @@ function Ensure-Git([string] $Root) {
         catch {
             if ($NoInstall -or -not (Test-ToolUnavailable $_.Exception)) { throw }
             Write-Warning $_.Exception.Message
-            Install-Package 'Git.Git'
+            Install-FallbackPackage 'Git.Git'
             $exe = Find-Git
             if (-not $exe) { throw 'Git unavailable after WinGet installation.' }
         }
@@ -901,7 +1030,7 @@ function Get-VerifiedToolArchive([string] $Root,[string] $Leaf,[string] $Url,[st
             (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $Hash) { throw "Unsafe or corrupt archive: $archive" }
         Write-Host "Reusing verified $archive"
     } else {
-        $partial = (New-StagingPath $downloads '.dl-') + '.part'
+        $partial = New-DownloadStagingPath $archive
         try {
             Write-Host "Downloading: $Url"
             Receive-DownloadFile -Uri $Url -Path $partial
@@ -957,7 +1086,7 @@ function Get-PortableLlvm([string] $Root,[string] $CMake) {
     $url = "https://github.com/llvm/llvm-project/releases/download/$tag/" + $name.Replace('+','%2B')
     if ($assets[0].browser_download_url -cnotin @($url,$url.Replace('%2B','+'))) { throw 'Unexpected LLVM release URL.' }
     $archive = Get-VerifiedToolArchive $Root "LLVM-$version.tar.xz" $url $assets[0].digest.Substring(7)
-    $stage = New-StagingPath $Root '.llvm-'
+    $stage = New-StagingPath $Root '.kit-'
     New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
     try {
         $ProgressPreference = 'Continue'
@@ -965,7 +1094,7 @@ function Get-PortableLlvm([string] $Root,[string] $CMake) {
         $kit = Join-Path $stage $folder
         if (-not (Test-LlvmBin (Join-Path $kit 'bin'))) { throw "Extracted LLVM failed validation: $kit" }
         [IO.Directory]::Move($kit,$destination)
-    } finally { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) } }
+    } finally { Clear-BuildTemporaryPath $stage }
     if (-not (Test-LlvmBin $bin)) { throw "LLVM relocation failed: $bin" }
     return $bin
 }
@@ -990,14 +1119,14 @@ function Resolve-Nasm([string] $Root) {
     $asset = $metadata.architecture.'64bit'
     if ($asset.url -cne $url) { throw 'Unexpected NASM archive URL.' }
     $archive = Get-VerifiedToolArchive $Root $name $url $asset.hash
-    $stage = New-StagingPath $Root '.nasm-'
+    $stage = New-StagingPath $Root '.kit-'
     $pattern = '^NASM version ' + [regex]::Escape($version) + '(?=\s|$)'
     try {
         Expand-ToolZip $archive $stage
         $kit = Join-Path $stage "nasm-$version"
         if (-not (Test-PortableTool (Join-Path $kit 'nasm.exe') $pattern)) { throw 'NASM version mismatch.' }
         [IO.Directory]::Move($kit,$destination)
-    } finally { if ([IO.Directory]::Exists($stage)) { [IO.Directory]::Delete($stage,$true) } }
+    } finally { Clear-BuildTemporaryPath $stage }
     if (-not (Test-PortableTool $exe $pattern)) { throw 'NASM relocation failed.' }
     return $exe
 }
@@ -1037,28 +1166,18 @@ function Initialize-StandaloneSource([string] $Git, [string] $Path) {
     Step 'Preparing OpenHashTab source'
     $sourceUrl = 'https://github.com/namazso/OpenHashTab.git'
     if (-not (Test-Path -LiteralPath $Path)) {
-        Write-Host "Cloning the official master branch into: $Path"
         # Keep full history and tags for upstream Git-based version generation.
-        Run $Git @('clone','--branch','master','--recurse-submodules','--',$sourceUrl,$Path)
-        Assert-StandaloneCheckout $Git $Path
+        New-StandaloneCheckout $git $Path $sourceUrl 'master' { param($g,$checkout) Assert-StandaloneCheckout $g $checkout }
     } else {
         if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
             throw "The standalone clone destination is not a directory: $Path"
         }
         Assert-StandaloneCheckout $Git $Path
         if ($UpdateSource) {
-            $status = Capture $Git @('-C',$Path,'status','--porcelain','--untracked-files=normal')
-            if (-not [string]::IsNullOrWhiteSpace($status)) {
-                throw "Cannot update a standalone checkout with local changes: $Path. Commit or move them first; nothing was discarded."
-            }
-            Run $Git @('-C',$Path,'fetch','--tags','origin','master')
-            # Refuse local commits or divergent histories rather than resetting.
-            Run $Git @('-C',$Path,'merge-base','--is-ancestor','HEAD','FETCH_HEAD')
-            Run $Git @('-C',$Path,'merge','--ff-only','FETCH_HEAD')
-            Run $Git @('-C',$Path,'submodule','update','--init','--recursive')
+            Update-StandaloneCheckout $git $Path 'master'
             Assert-StandaloneCheckout $Git $Path
         } else {
-            Write-Host "Reusing the existing standalone checkout: $Path"
+            Write-Host "Reusing checkout: $Path"
             Write-Host 'Use -UpdateSource to fetch and fast-forward to the latest official master revision.'
         }
     }
@@ -1207,7 +1326,7 @@ function Get-SetupRuntimeArchitectures($Manifest,[string[]] $SetupArgs) {
 function Initialize-VcRuntimes([string] $Bootstrapper,[string] $InstanceRoot,[string[]] $SetupArgs) {
     if ($NoInstall -or $NoVisualStudioChanges -or -not (Test-MissingX86PowerShell)) { return }
     Step 'Windows PowerShell x86 missing - checking Visual C++ runtimes before VS setup'
-    $stage = New-StagingPath ([IO.Path]::GetTempPath()) 'vc-'
+    $stage = New-StagingPath ([IO.Path]::GetTempPath()) '.kit-'
     New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
     try {
         if ($InstanceRoot) {
@@ -1227,7 +1346,7 @@ function Initialize-VcRuntimes([string] $Bootstrapper,[string] $InstanceRoot,[st
         $files = @{}
         foreach ($item in $plan) { $files[$item.Arch] = Get-SetupRuntimeFile $item $stage }
         foreach ($item in $plan) { Install-SetupRuntime $item $files[$item.Arch] }
-    } finally { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    } finally { Clear-BuildTemporaryPath $stage }
 }
 
 function Run-VsInstaller([string] $Exe, [string[]] $Arguments, [string] $InstanceRoot = '') {
@@ -1536,13 +1655,14 @@ function Publish-Installers([string] $Repository, [bool] $StandaloneMode) {
             foreach ($result in $results) {
                 [IO.File]::Move((Join-Path $stage $result.Name),(Join-Path $ready $result.Name))
             }
-            $final = Join-Path $root (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss-fff')
+            $final = Get-BuildOutputPath $root
             [IO.Directory]::Move($ready,$final)
         } finally {
-            try { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop }
-            catch { Write-Warning "Could not remove temporary installer directory $stage. $($_.Exception.Message)" }
+            Clear-BuildTemporaryPath $stage
         }
     }
+    Step 'Build completed'
+    Write-Host "Output: $final" -ForegroundColor Green
     foreach ($result in $results) {
         Write-Host ('{0} ({1:N0} bytes)' -f (Join-Path $final $result.Name),$result.Bytes) -ForegroundColor Green
         Write-Host "  SHA256: $($result.Hash)"
@@ -1753,14 +1873,6 @@ function Invoke-CheckedNative {
 }
 
 try {
-    $script:InstallerPlatforms = @(Select-BuildPlatforms)
-    if ($script:InstallerPlatforms.Count -eq 0) {
-        $skipPause = $true
-        $exitCode = 0
-        Write-Host 'No build requested.'
-        exit 0
-    }
-    $script:BuildPlatforms = @(Get-RequiredBuildPlatforms $script:InstallerPlatforms)
     if ($PSVersionTable.PSVersion -lt [version]'5.1') { throw 'PowerShell 5.1 or later is required.' }
     if (-not [Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Run this script in 64-bit PowerShell on x64 Windows.' }
     $scriptDirectory = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -1779,6 +1891,17 @@ try {
     }
     if ($repo -match '\s') { throw "The current upstream NASM rules require a repository path without whitespace: $repo" }
     $installerRoot = Get-InstallerRoot $repo $standalone
+    if ($standalone -and (Test-Path -LiteralPath $repo)) { Assert-OpenHashTabSource $repo }
+    $tools = Join-Path (Split-Path -Parent $repo) 'OpenHashTab-toolchain'
+    if ($tools -ieq $repo) { throw 'The toolchain directory cannot be the source directory.' }
+    Assert-PortableDirectory $tools
+    $script:InstallerPlatforms = @(Select-BuildPlatforms)
+    if ($script:InstallerPlatforms.Count -eq 0) {
+        $skipPause = $true
+        $exitCode = 0
+        exit 0
+    }
+    $script:BuildPlatforms = @(Get-RequiredBuildPlatforms $script:InstallerPlatforms)
     foreach ($platform in $script:InstallerPlatforms) {
         $leaf = "OpenHashTab_Machine_$platform.msi"
         if ($standalone) {
@@ -1786,7 +1909,7 @@ try {
             Assert-WindowsFilePath "$installerRoot\.staging-$('x' * 12)\ready\$leaf"
         } else { Assert-WindowsFilePath "$installerRoot\$leaf" }
     }
-    if ($standalone -and (Test-Path -LiteralPath $repo)) { Assert-OpenHashTabSource $repo }
+
     if (-not (Confirm-Build $repo $standalone)) {
         $skipPause = $true
         $exitCode = 0
@@ -1799,8 +1922,11 @@ try {
 
     # Upstream derives version information from Git tags when metadata exists.
     $git = ''
-    $tools = Join-Path (Split-Path -Parent $repo) 'OpenHashTab-toolchain'
-    if ($tools -ieq $repo) { throw 'The toolchain directory cannot be the source directory.' }
+    if (-not $NoInstall -or [IO.Directory]::Exists($tools)) {
+        [void][IO.Directory]::CreateDirectory($tools)
+        $cacheLock = Acquire-Lock (Join-Path $tools '.bootstrapper.lock')
+    }
+    $sourceLock = Get-SourceLock $repo 'OpenHashTab-Build-Bootstrapper'
     if ($standalone -or (Test-Path -LiteralPath (Join-Path $repo '.git'))) {
         $git = Ensure-Git $tools
     }
@@ -1828,7 +1954,7 @@ try {
         }
     }
     if (-not $cmake) {
-        Install-Package 'Kitware.CMake'
+        Install-FallbackPackage 'Kitware.CMake'
         $cmake = Resolve-Tool 'cmake.exe' 'Kitware.CMake' (Join-Path $env:ProgramFiles 'CMake\bin')
     }
     Add-ToolPath (Split-Path -LiteralPath $cmake)
@@ -1856,7 +1982,7 @@ try {
         catch {
             if ($NoInstall -or -not (Test-ToolUnavailable $_.Exception)) { throw }
             Write-Warning $_.Exception.Message
-            Install-Package 'LLVM.LLVM' $script:LlvmVersion
+            Install-FallbackPackage 'LLVM.LLVM' $script:LlvmVersion
             foreach ($candidate in (@($standardLlvm) + @(Find-ToolCandidates 'clang-cl.exe' | ForEach-Object { [IO.Path]::GetDirectoryName($_) }))) {
                 if (Test-LlvmBin $candidate) { $llvmDir = $candidate; break }
             }
@@ -1877,7 +2003,7 @@ try {
     catch {
         if ($NoInstall -or -not (Test-ToolUnavailable $_.Exception)) { throw }
         Write-Warning $_.Exception.Message
-        Install-Package 'NASM.NASM'
+        Install-FallbackPackage 'NASM.NASM'
         $nasm = $null
         foreach ($candidate in (@(Find-ToolCandidates 'nasm.exe') + @((Join-Path $env:ProgramFiles 'NASM/nasm.exe'),(Join-Path $env:LOCALAPPDATA 'bin/NASM/nasm.exe')))) {
             if ([IO.File]::Exists($candidate) -and (Probe-Version $candidate) -match '^NASM version \d+\.\d+') { $nasm = $candidate; break }
@@ -1912,7 +2038,7 @@ try {
         $hasSdk9Plus = $sdks -match '(?m)^(9|[1-9][0-9]+)\.'
         $hasRuntime6 = $runtimes -match '(?m)^Microsoft\.NETCore\.App 6\.'
         if (-not $hasSdk9Plus -and -not ($hasSdk6To8 -and $hasRuntime6)) {
-            Install-Package 'Microsoft.DotNet.SDK.10'
+            Install-FallbackPackage 'Microsoft.DotNet.SDK.10'
             $sdks = Capture $dotnet @('--list-sdks')
             $hasSdk9Plus = $sdks -match '(?m)^(9|[1-9][0-9]+)\.'
             if (-not $hasSdk9Plus) { throw 'Install .NET SDK 9 or newer to provision WiX with runtime roll-forward.' }
@@ -1956,22 +2082,19 @@ try {
         Publish-Installers $repo $standalone
     } finally { Pop-Location }
     $exitCode = 0
-    Write-Host "`nBuild completed successfully." -ForegroundColor Green
+
 } catch {
-    Write-Host "`nBUILD FAILED" -ForegroundColor Red
-    Write-Host ($_ | Out-String) -ForegroundColor Red
-    Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
+    Write-BuildFailure $_
 } finally {
     # Restore process environment even when invoked from an existing shell.
+    if ($null -ne $sourceLock) { $sourceLock.Dispose() }
+    if ($null -ne $cacheLock) { $cacheLock.Dispose() }
     $env:Path = $originalPath
     [Environment]::SetEnvironmentVariable('INCLUDE', $originalInclude, 'Process')
     [Environment]::SetEnvironmentVariable('OPENHASHTAB_VCTOOLS', $originalVcTools, 'Process')
     [Environment]::SetEnvironmentVariable('OPENHASHTAB_SDKROOT', $originalSdkRoot, 'Process')
     [Environment]::SetEnvironmentVariable('OPENHASHTAB_SDKVERSION', $originalSdkVersion, 'Process')
     [Net.ServicePointManager]::SecurityProtocol = $originalSecurityProtocol
-    if (-not $NoPause -and -not $skipPause) {
-        try { Write-Host "`nPress Enter to exit..." -ForegroundColor Yellow; $null = Read-Host }
-        catch { Write-Host 'Interactive pause unavailable.' }
-    }
+    Wait-BuildExit ($NoPause -or $skipPause)
 }
 exit $exitCode

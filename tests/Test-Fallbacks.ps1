@@ -45,10 +45,8 @@ try {
 } finally { [IO.File]::Delete($targetPath) }
 $script:trace = ''
 function Install-WinGetClient { throw "Unexpected repair" }
-function Refresh-Path {}
 function Refresh-FallbackPath {}
 function Step {}
-function Write-Stage {}
 function Find-WorkingWinGet {
     if ($script:trace -eq 'R') { return 'registered' }
 }
@@ -65,7 +63,7 @@ $script:trace = ''
 $script:failure = [TimeoutException]::new('timeout')
 function Find-Git { if ($script:trace -eq 'Git.Git') { return $targetPath } }
 function Get-PortableTool { throw $script:failure }
-function Install-Package($Id) { $script:trace += $Id }
+function Install-FallbackPackage($Id) { $script:trace += $Id }
 $old = $env:PATH
 try {
     $NoInstall = $true

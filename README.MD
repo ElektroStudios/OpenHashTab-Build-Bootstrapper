@@ -10,16 +10,6 @@ You can download and run the script on its own: it automatically clones the offi
 
 It complements the official [`build_all.ps1`](https://github.com/namazso/OpenHashTab/blob/master/build_all.ps1) and builds upon the PowerShell build script originally submitted in [PR #283](https://github.com/namazso/OpenHashTab/pull/283).
 
-## Dependency recovery
-
-Public file transfers can switch from `curl.exe` to foreground BITS and then `Invoke-WebRequest` on recoverable network or HTTP errors. Cancellation and failed integrity checks do not authorize installation.
-
-Reuse working Git or cached MinGit first. If the GitHub API is unavailable, read MinGit metadata from Scoop Main and verify the official GitHub archive. If portable acquisition is unavailable, install Git for Windows via WinGet.
-
-If portable LLVM or NASM is unavailable, use WinGet and recheck the tools. LLVM must still match the exact upstream CI version.
-
-When a package requires WinGet, the script checks the client, tries to register App Installer, then uses `Microsoft.WinGet.Client` to install or repair WinGet and verifies it again. This may install the NuGet provider and the module from PowerShell Gallery for the current user. `-NoInstall` blocks these changes. Windows policies or missing AppX components can prevent setup.
-
 ## Motivation
 
 I simply wanted to build OpenHashTab from the latest commits without having to wait for another official release, as it had been over a year since the previous one at the time of publication.

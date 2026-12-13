@@ -21,7 +21,7 @@ I have tried to make the script as portable, self-contained, and environment-ind
 >
 > However, not every developer works in C/C++ or maintains a local Frankenstein toolchain (LLVM, NASM, Ninja, CMake, ATL, Windows SDK, WiX, etc.) just to build a Windows file properties tab—nor should building a project from source require piecing together manual steps or relying on ad-hoc AI instructions. I maintain this repository independently for anyone who prefers a repeatable, deterministic, click-and-forget local build.
 
-See also my other [Build Bootstrapper projects](https://github.com/ElektroStudios?tab=repositories&q=Bootstrapper) for a similar approach to Windows build automation.
+See also my other [Build Bootstrapper projects](https://github.com/ElektroStudios?tab=repositories&q=Bootstrapper&type=public&sort=name) for a similar approach to Windows build automation.
 
 ## Screenshots
 
